@@ -2,6 +2,10 @@
 
 All notable changes to Lock Screen Suite are documented here.
 
+## 2.3.0 — 2026-12-02
+
+- Add a `clock-enabled` setting (default `true`) so the lock screen clock can be toggled on or off without disabling the extension; when disabled, the clock hides and pauses its tick timer.
+
 ## 2.2.2 — 2026-11-27
 
 - Activate weather polling timers only while an unlock dialog is live and instantiate `Soup.Session` lazily only when a network request is needed.

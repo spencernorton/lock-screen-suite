@@ -33,6 +33,10 @@
     </key>
 
     <!-- Clock -->
+    <key name="clock-enabled" type="b">
+      <default>true</default>
+      <summary>Show the lock screen clock</summary>
+    </key>
     <key name="clock-24h" type="b">
       <default>true</default>
       <summary>Use 24-hour time</summary>

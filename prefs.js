@@ -231,6 +231,7 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
         });
 
         const fmt = new Adw.PreferencesGroup({title: 'Format'});
+        fmt.add(this._switchRow(settings, 'clock-enabled', 'Show clock'));
         fmt.add(this._switchRow(settings, 'clock-24h', '24-hour time'));
         fmt.add(this._switchRow(settings, 'clock-show-seconds', 'Show seconds'));
         fmt.add(this._switchRow(settings, 'clock-show-date', 'Show date'));
