@@ -131,5 +131,16 @@ class LiveReconciliationTests(unittest.TestCase):
         lock = (ROOT / "lockScreen.js").read_text()
         self.assertNotIn("background-position", lock.replace("of background-position", ""))
 
+    def test_clock_can_be_toggled_off_and_stops_ticking(self) -> None:
+        schema = (ROOT / "schemas/org.gnome.shell.extensions.lock-screen-suite.gschema.xml").read_text()
+        self.assertIn('name="clock-enabled"', schema)
+        self.assertIn("changed::clock-enabled", CLOCK)
+        body = CLOCK[CLOCK.index("    _onEnabledChanged() {"):]
+        body = body[: body.index("\n    }\n")]
+        self.assertIn("this.visible = enabled;", body)
+        self.assertIn("GLib.source_remove(this._timeoutId);", body)
+        prefs = (ROOT / "prefs.js").read_text()
+        self.assertIn("'clock-enabled'", prefs)
+
 if __name__ == "__main__":
     unittest.main()

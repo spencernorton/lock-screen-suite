@@ -42,6 +42,7 @@ class LockClockWidget extends St.BoxLayout {
         this.add_child(this._date);
 
         this._settingsHandlers = [
+            this._settings.connect('changed::clock-enabled', () => this._onEnabledChanged()),
             this._settings.connect('changed::clock-24h', () => this._refresh()),
             this._settings.connect('changed::clock-show-seconds', () => this._refresh()),
             this._settings.connect('changed::clock-show-date', () => this._applyStyles()),
@@ -53,9 +54,7 @@ class LockClockWidget extends St.BoxLayout {
         ];
 
         this._timeoutId = 0;
-        this._applyStyles();
-        this._refresh();
-        this._scheduleNextTick();
+        this._onEnabledChanged();
 
         this._unwatchScreen = watchScreen(() => {
             if (screenOn())
@@ -66,6 +65,22 @@ class LockClockWidget extends St.BoxLayout {
         global.backend.get_monitor_manager().connectObject(
             'power-save-mode-changed', () => this._refresh(), this);
         this.connect('destroy', () => this._onDestroy());
+    }
+
+    _onEnabledChanged() {
+        const enabled = this._settings.get_boolean('clock-enabled');
+        this.visible = enabled;
+        if (!enabled) {
+            if (this._timeoutId) {
+                GLib.source_remove(this._timeoutId);
+                this._timeoutId = 0;
+            }
+            return;
+        }
+        this._applyStyles();
+        this._refresh();
+        if (!this._timeoutId)
+            this._scheduleNextTick();
     }
 
     _applyStyles() {
@@ -98,6 +113,8 @@ class LockClockWidget extends St.BoxLayout {
     }
 
     _refresh() {
+        if (!this._settings.get_boolean('clock-enabled'))
+            return;
         const now = new Date();
         const use24 = this._settings.get_boolean('clock-24h');
         const showSeconds = this._settings.get_boolean('clock-show-seconds');
