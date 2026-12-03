@@ -1,3 +1,11 @@
+gnome-shell-extension-lock-screen-suite (2.3.1) resolute; urgency=medium
+
+  * Replace Shell.BlurEffect on lock screen backgrounds with a multi-pass
+    8-tap Dual-Kawase pyramid blur with subtle dithering to eliminate blocky
+    downscale artifacts at medium and high blur radii.
+
+ -- Norvi <apt@globalentry.systems>  Thu, 03 Dec 2026 12:15:00 +0000
+
 gnome-shell-extension-lock-screen-suite (2.3.0) resolute; urgency=medium
 
   * Add a clock-enabled toggle so the lock screen clock can be shown or hidden
