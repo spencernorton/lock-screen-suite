@@ -2,6 +2,10 @@
 
 All notable changes to Lock Screen Suite are documented here.
 
+## 2.3.1 — 2026-12-03
+
+- Replace GNOME Shell's single-downscale `Shell.BlurEffect` on lock screen backgrounds with a smooth multi-pass 8-tap Dual-Kawase pyramid blur (`blurEffect.js`) plus subtle 1-LSB dithering, eliminating visible square/pixelated artifacts at medium and high blur radii on 4K displays while keeping automatic `Shell.BlurEffect` fallback and clean disable teardown.
+
 ## 2.3.0 — 2026-12-02
 
 - Add a `clock-enabled` setting (default `true`) so the lock screen clock can be toggled on or off without disabling the extension; when disabled, the clock hides and pauses its tick timer.

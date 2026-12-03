@@ -29,6 +29,7 @@ import {LockClockWidget} from './clockWidget.js';
 import {WeatherWidget} from './weatherWidget.js';
 import {WeatherService} from './weatherService.js';
 import {AtmosphereGroup, clearSkyCache, conditionGrade} from './atmosphere.js';
+import {createLockBlurEffect} from './blurEffect.js';
 
 // Marker we attach to St.Widgets we create, so we can tell ours from upstream's
 // when iterating background children.
@@ -169,8 +170,17 @@ export class LockScreenCustomizer {
 
         if (!file) {
             // No override → fall back to upstream behaviour (uses the
-            // org.gnome.desktop.screensaver picture-uri wallpaper).
+            // org.gnome.desktop.screensaver picture-uri wallpaper), but swap
+            // upstream's single-downscale Shell.BlurEffect for our smooth
+            // multi-pass Dual-Kawase blur to eliminate blocky squares at large
+            // blur radii on high-resolution displays.
             this._origCreateBackground.call(dialog, monitorIndex);
+            const widget = dialog._backgroundGroup?.get_last_child?.();
+            if (widget && !widget._lssReplacedBlur) {
+                widget.remove_effect_by_name('blur');
+                widget.add_effect_with_name('blur', createLockBlurEffect());
+                widget._lssReplacedBlur = true;
+            }
             // Re-apply our blur + dim to the upstream-built widget.
             this._applyBackgroundEffectsTo(dialog);
             return;
@@ -184,7 +194,7 @@ export class LockScreenCustomizer {
             y: monitor.y,
             width: monitor.width,
             height: monitor.height,
-            effect: new Shell.BlurEffect({name: 'blur'}),
+            effect: createLockBlurEffect(),
         });
         bg[OUR_BG_MARKER] = true;
 
@@ -372,6 +382,15 @@ export class LockScreenCustomizer {
             dialog._lssClock = null;
             dialog._lssWeather = null;
             dialog._lssAtmosphere = null;
+            if (dialog._backgroundGroup) {
+                for (const widget of dialog._backgroundGroup) {
+                    if (widget._lssReplacedBlur) {
+                        widget.remove_effect_by_name('blur');
+                        widget.add_effect_with_name('blur', new Shell.BlurEffect({name: 'blur'}));
+                        widget._lssReplacedBlur = false;
+                    }
+                }
+            }
             if (dialog._clock) {
                 dialog._clock.remove_style_class_name('lss-cluster');
                 dialog._clock._time?.show();
