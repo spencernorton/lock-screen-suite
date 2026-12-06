@@ -35,3 +35,61 @@
     /* Set via inline style; placeholder so the class exists. */
     background-color: rgba(0, 0, 0, 0);
 }
+
+/* Refined translucent glass password entry and buttons on the unlock prompt. */
+.lss-prompt-styled .login-dialog-prompt-entry {
+    border-radius: 14px;
+    padding: 10px 16px;
+    background-color: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    transition: background-color 180ms ease-out,
+                border-color 180ms ease-out,
+                box-shadow 220ms ease-out;
+}
+
+.lss-prompt-styled .login-dialog-prompt-entry:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.30);
+    color: #ffffff;
+}
+
+.lss-prompt-styled .login-dialog-prompt-entry:focus {
+    background-color: rgba(255, 255, 255, 0.20);
+    border-color: rgba(255, 255, 255, 0.44);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.32),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+.lss-prompt-styled .login-dialog-prompt-entry:insensitive {
+    background-color: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.60);
+}
+
+.lss-prompt-styled .login-dialog-prompt-entry StLabel.hint-text {
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.lss-prompt-styled .login-dialog-prompt-entry.lss-auth-error,
+.lss-prompt-styled .login-dialog-prompt-entry.lss-auth-error:focus {
+    border-color: rgba(255, 118, 118, 0.80);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.30),
+                inset 0 0 0 2px rgba(255, 110, 110, 0.85) !important;
+}
+
+.lss-prompt-styled .login-dialog-button.cancel-button {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    transition: background-color 160ms ease-out,
+                border-color 160ms ease-out;
+}
+
+.lss-prompt-styled .login-dialog-button.cancel-button:hover,
+.lss-prompt-styled .login-dialog-button.cancel-button:focus {
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.34);
+}

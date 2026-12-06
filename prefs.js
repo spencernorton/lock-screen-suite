@@ -53,6 +53,33 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
         ));
         page.add(fxGroup);
 
+        const animGroup = new Adw.PreferencesGroup({
+            title: 'Animations',
+            description: 'Tune how the lock screen transitions into the password prompt and desktop.',
+        });
+        animGroup.add(this._comboRow(
+            settings, 'unlock-animation-style', 'Unlock transition',
+            [
+                ['reveal', 'Smooth Reveal'],
+                ['fade', 'Crossfade'],
+                ['slide', 'Curtain Slide'],
+            ]
+        ));
+        animGroup.add(this._comboRow(
+            settings, 'animation-speed', 'Animation speed',
+            [
+                ['snappy', 'Snappy'],
+                ['smooth', 'Smooth'],
+                ['relaxed', 'Relaxed'],
+            ]
+        ));
+        animGroup.add(this._switchRow(
+            settings, 'prompt-backdrop-focus',
+            'Focus backdrop on password prompt',
+            'Subtly deepen blur and zoom the wallpaper while entering your password.'
+        ));
+        page.add(animGroup);
+
         const previewGroup = new Adw.PreferencesGroup({
             title: 'Preview',
             description: 'Lock the screen now to see your settings. ' +

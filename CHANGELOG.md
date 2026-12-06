@@ -2,6 +2,24 @@
 
 All notable changes to Lock Screen Suite are documented here.
 
+## 2.4.0 — 2026-12-06
+
+- Upgrade lock-screen blur to a 16-bit half-float (`RGBA_FP_16161616_PRE`,
+  with automatic fallback) 13-tap downsample + 9-tap isotropic B-spline tent
+  upsample pyramid with 2-tap triangular-PDF (TPDF) dithering to eliminate
+  multi-pass 8-bit contour banding and posterization on 4K displays.
+- Cache the downsample pyramid separately from upsample/blend passes so live
+  blur radius and brightness transitions animate smoothly at high refresh rates.
+- Track newly added background actors explicitly per monitor instead of relying
+  on `get_last_child()`, preventing missed monitors when another extension
+  reorders background children, and skip stale weather grading when both the
+  weather widget and atmosphere are disabled.
+- Add polished password-entry and unlock/login animations: smooth Clock <->
+  Password choreography with subtle element stagger and backdrop focus-pull,
+  glass-styled password entry, faster verification spinner (~160 ms), damped
+  spring wrong-password shake, and frame-paced Optical Reveal / Crossfade /
+  Curtain Slide unlock and lock-in transitions with speed and focus settings.
+
 ## 2.3.1 — 2026-12-03
 
 - Replace GNOME Shell's single-downscale `Shell.BlurEffect` on lock screen backgrounds with a smooth multi-pass 8-tap Dual-Kawase pyramid blur (`blurEffect.js`) plus subtle 1-LSB dithering, eliminating visible square/pixelated artifacts at medium and high blur radii on 4K displays while keeping automatic `Shell.BlurEffect` fallback and clean disable teardown.

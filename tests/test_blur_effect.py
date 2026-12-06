@@ -12,8 +12,9 @@ LOCK_SCREEN = (ROOT / "lockScreen.js").read_text()
 
 def run_plan(radius, width=3840, height=2160):
     script = (
-        f"import {{computeKawasePlan, levelSize}} from '{BLUR_PLAN.as_uri()}';\n"
-        f"console.log(JSON.stringify(computeKawasePlan({radius}, {width}, {height})));\n"
+        f"import {{computeKawasePlan, upsampleFilterScale}} from '{BLUR_PLAN.as_uri()}';\n"
+        f"const p = computeKawasePlan({radius}, {width}, {height});\n"
+        f"console.log(JSON.stringify({{...p, topScale: upsampleFilterScale(Math.max(0, p.passes - 1), p.passes, p.blend)}}));\n"
     )
     out = subprocess.check_output(
         ["node", "--input-type=module", "-e", script], text=True
@@ -23,8 +24,10 @@ def run_plan(radius, width=3840, height=2160):
 
 class BlurEffectTests(unittest.TestCase):
     def test_zero_radius_disables_blur_passes(self) -> None:
-        self.assertEqual(run_plan(0), {"passes": 0, "blend": 0})
-        self.assertEqual(run_plan(-5), {"passes": 0, "blend": 0})
+        p0 = run_plan(0)
+        self.assertEqual((p0["passes"], p0["blend"]), (0, 0))
+        pn = run_plan(-5)
+        self.assertEqual((pn["passes"], pn["blend"]), (0, 0))
 
     def test_plan_ramps_smoothly_and_monotonically_across_slider_range(self) -> None:
         prev_score = -1.0
@@ -34,6 +37,8 @@ class BlurEffectTests(unittest.TestCase):
             self.assertLessEqual(plan["passes"], 6)
             self.assertGreaterEqual(plan["blend"], 0.0)
             self.assertLessEqual(plan["blend"], 1.0)
+            self.assertGreaterEqual(plan["topScale"], 0.65)
+            self.assertLessEqual(plan["topScale"], 1.0)
             score = plan["passes"] + plan["blend"]
             self.assertGreaterEqual(score, prev_score, f"radius={radius} regressed: {plan}")
             prev_score = score
@@ -49,6 +54,16 @@ class BlurEffectTests(unittest.TestCase):
     def test_small_surface_clamps_passes_safely(self) -> None:
         plan = run_plan(80, 32, 32)
         self.assertLessEqual(plan["passes"], 3)
+
+    def test_high_bit_depth_pyramid_and_tpdf_dithering(self) -> None:
+        self.assertIn("RGBA_FP_16161616_PRE", BLUR_EFFECT)
+        self.assertIn("RGBA_16161616_PRE", BLUR_EFFECT)
+        self.assertIn("new_with_size", BLUR_EFFECT)
+        self.assertIn("_pyramidValid", BLUR_EFFECT)
+        self.assertIn("_pyramidLevelsBuilt", BLUR_EFFECT)
+        self.assertIn("float tpdf =", BLUR_EFFECT)
+        self.assertIn("sum * 0.0625", BLUR_EFFECT)
+        self.assertIn("e * 0.125", BLUR_EFFECT)
 
     def test_lock_screen_installs_and_restores_smooth_blur(self) -> None:
         self.assertIn("createLockBlurEffect", LOCK_SCREEN)
