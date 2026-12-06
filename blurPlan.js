@@ -1,5 +1,6 @@
-// Pure-JS sampling plan for the multi-pass Dual-Kawase lock-screen blur.
-// Kept free of gi:// imports so unit tests can exercise it directly under Node.
+// Pure-JS sampling plan for the multi-pass 16-bit pyramid blur used on lock
+// screen wallpapers. Kept free of gi:// imports so unit tests can exercise it
+// directly under Node.
 
 export const MAX_KAWASE_PASSES = 6;
 
@@ -8,13 +9,14 @@ export function levelSize(size, level) {
 }
 
 /**
- * Choose Dual-Kawase pyramid depth and coarsest-level blend factor for a
- * requested blur radius (in physical pixels, matching Clutter's sigma = r / 2).
+ * Choose pyramid depth and coarsest-level blend factor for a requested blur
+ * radius (in physical pixels, matching Clutter's sigma = r / 2).
  *
- * Returns { passes, blend } where:
+ * Calibrated for the 13-tap anti-aliased downsample + 9-tap isotropic B-spline
+ * tent upsample pyramid:
  *   - passes === 0, blend === 0 means no blur (sharp pass-through).
  *   - passes in 1..MAX_KAWASE_PASSES with blend in (0, 1] gives a smooth,
- *     continuous blur ramp across the full 0..80+ radius slider.
+ *     strictly monotonic blur ramp across the full 0..80+ radius slider.
  */
 export function computeKawasePlan(radius, width = 3840, height = 2160) {
     const r = Number.isFinite(radius) ? Math.max(0, radius) : 0;
@@ -28,7 +30,7 @@ export function computeKawasePlan(radius, width = 3840, height = 2160) {
 
     // Target Gaussian variance matching Shell.BlurEffect's sigma = radius * 0.5.
     const variance = (r * 0.5) ** 2;
-    const firstLevelVariance = 3.0;
+    const firstLevelVariance = 3.75;
     if (variance <= firstLevelVariance || maxPasses === 1) {
         return {
             passes: 1,
@@ -38,7 +40,7 @@ export function computeKawasePlan(radius, width = 3840, height = 2160) {
 
     let accumulated = firstLevelVariance;
     let passes = 2;
-    let levelVariance = 14.0;
+    let levelVariance = 15.0;
     while (passes < maxPasses && accumulated + levelVariance < variance) {
         accumulated += levelVariance;
         levelVariance *= 4.0;
@@ -47,4 +49,18 @@ export function computeKawasePlan(radius, width = 3840, height = 2160) {
 
     const blend = Math.min(1, Math.max(0, (variance - accumulated) / levelVariance));
     return {passes, blend};
+}
+
+/**
+ * Tent filter scale (in source texels) for upsampling at a given pyramid
+ * level. At the coarsest active octave, gently taper the filter radius with
+ * `blend` so newly entered octaves never pop or inject coarse block structure.
+ */
+export function upsampleFilterScale(level, passes, blend) {
+    if (passes <= 0)
+        return 1.0;
+    const clampedBlend = Math.min(1, Math.max(0, Number.isFinite(blend) ? blend : 1));
+    if (level === passes - 1)
+        return 0.65 + 0.35 * clampedBlend;
+    return 1.0;
 }

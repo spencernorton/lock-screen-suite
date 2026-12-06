@@ -32,6 +32,35 @@
       <summary>Dim percent (0 = full brightness, 80 = very dim)</summary>
     </key>
 
+
+    <!-- Animations -->
+    <key name="unlock-animation-style" type="s">
+      <choices>
+        <choice value="reveal"/>
+        <choice value="fade"/>
+        <choice value="slide"/>
+      </choices>
+      <default>"reveal"</default>
+      <summary>Transition style when locking and unlocking</summary>
+      <description>Choose between a smooth optical unblur reveal, a minimal
+      crossfade, or an eased curtain slide.</description>
+    </key>
+    <key name="animation-speed" type="s">
+      <choices>
+        <choice value="snappy"/>
+        <choice value="smooth"/>
+        <choice value="relaxed"/>
+      </choices>
+      <default>"smooth"</default>
+      <summary>Lock screen animation speed</summary>
+    </key>
+    <key name="prompt-backdrop-focus" type="b">
+      <default>true</default>
+      <summary>Focus backdrop when entering password</summary>
+      <description>Subtly deepen blur, dim, and scale on the wallpaper while
+      the password prompt is active.</description>
+    </key>
+
     <!-- Clock -->
     <key name="clock-enabled" type="b">
       <default>true</default>

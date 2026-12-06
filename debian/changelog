@@ -1,3 +1,13 @@
+gnome-shell-extension-lock-screen-suite (2.4.0) resolute; urgency=medium
+
+  * Upgrade lock-screen blur to 16-bit half-float offscreen targets with a
+    13-tap anti-aliased downsample, 9-tap isotropic tent upsample, TPDF
+    dithering, and cached downsample pyramid for smooth 120 Hz blur transitions.
+  * Add refined password-prompt and unlock/lock-in animations (Smooth Reveal,
+    Crossfade, Curtain Slide) with configurable speed and backdrop focus-pull.
+
+ -- Norvi <apt@globalentry.systems>  Sun, 06 Dec 2026 17:45:00 +0000
+
 gnome-shell-extension-lock-screen-suite (2.3.1) resolute; urgency=medium
 
   * Replace Shell.BlurEffect on lock screen backgrounds with a multi-pass
