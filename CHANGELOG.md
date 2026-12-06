@@ -2,6 +2,24 @@
 
 All notable changes to Lock Screen Suite are documented here.
 
+## 2.5.0 — 2026-12-06
+
+- Add a resting circular profile picture badge below the lock-screen clock
+  (`lock-screen-avatar`, default on) that smoothly hero-morphs into the full
+  password-prompt avatar using exact layout-space coordinates, with zero
+  clock-to-avatar collision and staged username and glass password-pill unfold.
+- Refine password-prompt visual contrast and feedback: framed avatar glass ring
+  with subtle verifying and unlock-success ring states, legible name drop
+  shadow, and higher-contrast smoked-glass password pill.
+- Suppress all notifications on the lock screen (`hide-notifications`, default
+  on) and hold `Main.messageTray.bannerBlocked` across lock-in, locked, and
+  unlock-reveal transitions so queued desktop banners never flash at top-center
+  over the lock screen during unlock, while also hiding lock-screen
+  notification and media cards and muting notification screen-wake.
+- Fix teardown ordering in `LockScreenCustomizer.disable()` so live dialogs
+  restore transition styles, transforms, and notification hooks before the
+  transitions controller is cleared.
+
 ## 2.4.0 — 2026-12-06
 
 - Upgrade lock-screen blur to a 16-bit half-float (`RGBA_FP_16161616_PRE`,

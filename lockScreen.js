@@ -1,11 +1,14 @@
 // Patches GNOME Shell's UnlockDialog and ScreenShield to inject per-monitor
 // wallpapers, optical-smooth 16-bit pyramid blur, custom clock and weather,
-// and refined password-entry / desktop-reveal animations.
+// a shared-element lock-screen profile picture transition, refined password &
+// desktop-reveal animations, and lock-screen notification suppression.
 //
 // Everything is restored cleanly in disable().
 
+import AccountsService from 'gi://AccountsService';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -24,6 +27,15 @@ import {LockTransitionsController} from './transitions.js';
 // apart from upstream ones in _applyBackgroundEffectsTo.
 const OUR_BG_MARKER = '_lssCustomBg';
 const CENTER_PIVOT = new Graphene.Point({x: 0.5, y: 0.5});
+const LOCK_AVATAR_SIZE = 72;
+
+function getBooleanSafe(settings, key, fallback) {
+    try {
+        return settings.get_boolean(key);
+    } catch {
+        return fallback;
+    }
+}
 
 export class LockScreenCustomizer {
     constructor({settings, extensionPath}) {
@@ -102,9 +114,6 @@ export class LockScreenCustomizer {
     }
 
     disable() {
-        this._transitions?.disable();
-        this._transitions = null;
-
         const proto = UnlockDialogModule.UnlockDialog.prototype;
         if (this._origCreateBackground)
             proto._createBackground = this._origCreateBackground;
@@ -124,9 +133,14 @@ export class LockScreenCustomizer {
             this._settingsChangedId = 0;
         }
 
-        for (const dialog of this._liveDialogs)
+        // Tear down live dialogs while this._transitions is still available so
+        // prompt styles, actor transforms, and notificationsBox hooks restore cleanly.
+        for (const dialog of [...this._liveDialogs])
             this._teardownDialog(dialog);
         this._liveDialogs.clear();
+
+        this._transitions?.disable();
+        this._transitions = null;
 
         this._weatherService?.destroy();
         this._weatherService = null;
@@ -313,7 +327,127 @@ export class LockScreenCustomizer {
         }
     }
 
-    // ---- per-dialog customisations (clock + weather + transitions) ----
+    // ---- resting lock-screen profile picture badge ----
+
+    _createLockAvatarBadge(dialog) {
+        const themeContext = St.ThemeContext.get_for_stage(global.stage);
+        let user = dialog._user ?? null;
+        if (!user) {
+            try {
+                const um = AccountsService.UserManager.get_default();
+                user = um.get_user(GLib.get_user_name());
+            } catch {}
+        }
+
+        const face = new St.Bin({
+            style_class: 'lss-lock-avatar',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            x_expand: false,
+            y_expand: false,
+        });
+
+        const button = new St.Button({
+            style_class: 'lss-lock-avatar-button',
+            child: face,
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            pivot_point: CENTER_PIVOT,
+        });
+
+        const wrap = new St.Bin({
+            style_class: 'lss-lock-avatar-wrap',
+            child: button,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const updateFace = () => {
+            const sf = themeContext.scaleFactor || 1;
+            const px = Math.round(LOCK_AVATAR_SIZE * sf);
+            face.set_size(px, px);
+
+            let iconFile = null;
+            try {
+                iconFile = user?.get_icon_file?.() ?? null;
+                if (iconFile && !GLib.file_test(iconFile, GLib.FileTest.EXISTS))
+                    iconFile = null;
+            } catch {
+                iconFile = null;
+            }
+
+            if (iconFile) {
+                const safePath = iconFile.replace(/"/g, '\\"');
+                face.child = null;
+                face.add_style_class_name('lss-lock-avatar-photo');
+                face.set_style(
+                    `background-image: url("${safePath}");` +
+                    'background-size: cover;'
+                );
+            } else {
+                face.remove_style_class_name('lss-lock-avatar-photo');
+                face.set_style(null);
+                face.child = new St.Icon({
+                    icon_name: 'avatar-default-symbolic',
+                    icon_size: Math.round(LOCK_AVATAR_SIZE * 0.56),
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+            }
+        };
+
+        button.connect('clicked', () => {
+            dialog._showPrompt?.();
+        });
+        button.connect('notify::hover', () => {
+            const animOn = St.Settings.get().enable_animations !== false;
+            const target = button.hover ? 1.07 : 1.0;
+            button.remove_all_transitions();
+            if (!animOn) {
+                button.set_scale(target, target);
+                return;
+            }
+            button.ease({
+                scale_x: target,
+                scale_y: target,
+                duration: 160,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        });
+
+        themeContext.connectObject('notify::scale-factor', updateFace, wrap);
+        if (user) {
+            user.connectObject(
+                'notify::is-loaded', updateFace,
+                'changed', updateFace,
+                wrap
+            );
+        }
+
+        updateFace();
+        return {wrap, button, face};
+    }
+
+    _syncAvatarBadge(dialog) {
+        if (!dialog?._lssAvatarWrap)
+            return;
+        const showAvatar = getBooleanSafe(this._settings, 'lock-screen-avatar', true);
+        dialog._lssAvatarWrap.visible = showAvatar;
+        if (dialog._clock?._hint) {
+            if (showAvatar)
+                dialog._clock._hint.hide();
+            else
+                dialog._clock._hint.show();
+        }
+        dialog._lssHeroMetrics = null;
+        if (dialog._adjustment)
+            this._transitions?._setTransitionProgress(dialog, dialog._adjustment.value);
+    }
+
+    // ---- per-dialog customisations (clock + weather + avatar + transitions) ----
 
     _customizeDialog(dialog) {
         if (dialog._lssCustomized)
@@ -335,12 +469,18 @@ export class LockScreenCustomizer {
             extensionPath: this._extensionPath,
             service: this._weatherService,
         });
+        const {wrap: avatarWrap, button: avatarButton, face: avatarFace} =
+            this._createLockAvatarBadge(dialog);
 
         clockBox.insert_child_at_index(ourClock, 0);
         clockBox.insert_child_at_index(ourWeather, 1);
+        clockBox.insert_child_at_index(avatarWrap, 2);
 
         dialog._lssClock = ourClock;
         dialog._lssWeather = ourWeather;
+        dialog._lssAvatarWrap = avatarWrap;
+        dialog._lssAvatarButton = avatarButton;
+        dialog._lssAvatarFace = avatarFace;
 
         const atmosphere = new AtmosphereGroup({
             settings: this._settings,
@@ -364,14 +504,18 @@ export class LockScreenCustomizer {
         dialog._lssAtmosphere = atmosphere;
         clockBox.connectObject('notify::allocation', () => {
             atmosphere.syncClockBox();
+            if ((dialog._adjustment?.value ?? 0) <= 0.001)
+                dialog._lssHeroMetrics = null;
         }, atmosphere);
         Main.layoutManager.connectObject('monitors-changed', () => {
             atmosphere.rebuild(Main.layoutManager.monitors,
                 Main.layoutManager.primaryIndex);
+            dialog._lssHeroMetrics = null;
         }, atmosphere);
 
         clockBox.add_style_class_name('lss-cluster');
 
+        this._syncAvatarBadge(dialog);
         this._transitions?.decorateDialog(dialog);
 
         const destroyId = dialog.connect('destroy', () => {
@@ -392,9 +536,13 @@ export class LockScreenCustomizer {
             dialog._lssPromptFocus = null;
             dialog._lssClock?.destroy();
             dialog._lssWeather?.destroy();
+            dialog._lssAvatarWrap?.destroy();
             dialog._lssAtmosphere?.destroy();
             dialog._lssClock = null;
             dialog._lssWeather = null;
+            dialog._lssAvatarWrap = null;
+            dialog._lssAvatarButton = null;
+            dialog._lssAvatarFace = null;
             dialog._lssAtmosphere = null;
             if (dialog._backgroundGroup) {
                 for (const widget of dialog._backgroundGroup) {
@@ -409,6 +557,7 @@ export class LockScreenCustomizer {
                 dialog._clock.remove_style_class_name('lss-cluster');
                 dialog._clock._time?.show();
                 dialog._clock._date?.show();
+                dialog._clock._hint?.show();
             }
             dialog._lssCustomized = false;
         } catch (e) {
@@ -427,6 +576,16 @@ export class LockScreenCustomizer {
                     console.warn(`[lock-screen-suite] live bg refresh failed: ${e}`);
                 }
             }
+            return;
+        }
+        if (key === 'lock-screen-avatar') {
+            for (const dialog of this._liveDialogs)
+                this._syncAvatarBadge(dialog);
+            return;
+        }
+        if (key === 'hide-notifications') {
+            for (const dialog of this._liveDialogs)
+                this._transitions?.syncNotifications(dialog);
             return;
         }
         if (key === 'wallpaper-blur-radius'

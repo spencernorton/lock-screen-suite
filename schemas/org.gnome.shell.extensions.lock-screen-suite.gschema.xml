@@ -60,6 +60,18 @@
       <description>Subtly deepen blur, dim, and scale on the wallpaper while
       the password prompt is active.</description>
     </key>
+    <key name="lock-screen-avatar" type="b">
+      <default>true</default>
+      <summary>Show profile picture on lock screen</summary>
+      <description>Display a compact circular profile picture beneath the
+      lock-screen clock that smoothly morphs into the password prompt.</description>
+    </key>
+    <key name="hide-notifications" type="b">
+      <default>true</default>
+      <summary>Hide notifications on lock screen</summary>
+      <description>Suppress notification banners and lock-screen notification
+      cards while locked and across the unlock transition.</description>
+    </key>
 
     <!-- Clock -->
     <key name="clock-enabled" type="b">
