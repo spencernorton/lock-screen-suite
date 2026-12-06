@@ -10,15 +10,16 @@ export const SPEED_MULTIPLIERS = Object.freeze({
 });
 
 export const BASE_DURATIONS = Object.freeze({
-    promptOpen: 360,
-    promptClose: 290,
-    authSuccessBeat: 130,
+    promptOpen: 440,
+    promptClose: 340,
+    authSuccessBeat: 150,
     spinnerDelay: 160,
     spinnerFade: 180,
-    unlockReveal: 410,
+    unlockReveal: 420,
     unlockFade: 320,
     unlockSlide: 360,
     lockIn: 340,
+    bannerReleaseDelay: 180,
 });
 
 export function clamp(value, min = 0, max = 1) {
@@ -37,6 +38,27 @@ export function smoothstep(edge0, edge1, x) {
 export function easeOutCubic(t) {
     const c = 1 - clamp(t, 0, 1);
     return 1 - c * c * c;
+}
+
+export function easeOutQuart(t) {
+    const c = 1 - clamp(t, 0, 1);
+    return 1 - c * c * c * c;
+}
+
+/**
+ * Gentle spring-like deceleration that settles cleanly to 1.0 with a restrained
+ * ~1–2% micro-overshoot when overshoot ~ 0.45. Guaranteed 0 at t=0 and 1 at t=1.
+ */
+export function easeOutBackSubtle(t, overshoot = 0.45) {
+    const x = clamp(t, 0, 1);
+    if (x <= 0)
+        return 0;
+    if (x >= 1)
+        return 1;
+    const c1 = Math.max(0, Number.isFinite(overshoot) ? overshoot : 0);
+    const c3 = c1 + 1;
+    const u = x - 1;
+    return 1 + c3 * u * u * u + c1 * u * u;
 }
 
 export function resolveStyle(style) {
@@ -58,76 +80,144 @@ export function scaleDuration(baseMs, speedKey = 'smooth', animationsEnabled = t
 
 /**
  * Compute per-element transforms for the Clock <-> Password Prompt transition.
- * `progress` is 0 at the clock screen and 1 at the password prompt (driven by
- * UnlockDialog's adjustment ease or swipe tracker).
+ * `progress` is 0 at the lock-screen clock and 1 at the password prompt
+ * (driven by UnlockDialog's adjustment ease or swipe tracker).
+ *
+ * When `heroAvatar` is true, the resting lock-screen profile picture badge
+ * hands off at p > 0.001 directly to AuthPrompt's circular avatar at the exact
+ * measured scale (`avatarStartScale`) and vertical offset (`avatarDeltaY`),
+ * then glides and blooms smoothly into center-stage while the clock clears
+ * completely before the username and glass password entry unfold underneath.
  */
-export function promptTransitionState(progress, scaleFactor = 1, {backdropFocus = true} = {}) {
+export function promptTransitionState(
+    progress,
+    scaleFactor = 1,
+    {
+        backdropFocus = true,
+        heroAvatar = true,
+        avatarStartScale = 0.45,
+        avatarDeltaY = 0,
+    } = {}
+) {
     const p = clamp(progress, 0, 1);
     const sf = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const startScale = clamp(Number.isFinite(avatarStartScale) ? avatarStartScale : 0.45, 0.25, 0.95);
+    const deltaY = Number.isFinite(avatarDeltaY) ? avatarDeltaY : 0;
 
-    // Clock exits smoothly over the first 68% of progress with a restrained
-    // lift and gentle depth recession (no harsh 0.3x collapse).
-    const clockExit = smoothstep(0.0, 0.68, p);
+    // 1. Clock & date clear completely over the first 28% of progress so clock
+    // digits and date text never collide with the rising profile picture or name.
+    const clockExit = smoothstep(0.0, 0.28, p);
+    const clockCurve = easeOutCubic(clockExit);
     const clockOpacity = Math.round(255 * (1 - clockExit));
-    const clockScale = 1.0 - 0.06 * clockExit;
-    const clockTranslationY = -36 * clockExit * sf;
+    const clockScale = 1.0 - 0.08 * clockCurve;
+    const clockTranslationY = -58 * clockCurve * sf;
+    const hintOpacity = Math.round(255 * (1 - smoothstep(0.0, 0.18, p)));
 
-    // Prompt rises calmly from +26px and 0.96x scale, overlapping slightly with
-    // the tail of the clock dissolve so there is never an empty flash.
-    const promptEnter = easeOutCubic(smoothstep(0.10, 1.0, p));
-    const promptOpacity = Math.round(255 * smoothstep(0.08, 0.72, p));
-    const promptScale = 0.96 + 0.04 * promptEnter;
-    const promptTranslationY = 26 * (1 - promptEnter) * sf;
+    // 2. Profile picture hero morph (shared-element handoff when heroAvatar is
+    // enabled; clean focal bloom when clock-only mode is active).
+    let avatarOpacity;
+    let avatarScale;
+    let avatarTranslationY;
+    let badgeOpacity;
 
-    // Subtle internal stagger inside AuthPrompt (avatar/name leads input pill).
-    const userEnter = easeOutCubic(smoothstep(0.08, 0.84, p));
-    const inputEnter = easeOutCubic(smoothstep(0.18, 1.0, p));
-    const menuEnter = smoothstep(0.28, 1.0, p);
+    if (heroAvatar) {
+        const handoff = p > 0.001;
+        badgeOpacity = handoff ? 0 : 255;
+        const avatarT = clamp(p / 0.68, 0, 1);
+        const posCurve = easeOutQuart(avatarT);
+        const scaleCurve = easeOutBackSubtle(avatarT, 0.42);
+        avatarOpacity = handoff ? 255 : 0;
+        avatarScale = startScale + (1.0 - startScale) * scaleCurve;
+        avatarTranslationY = deltaY * (1.0 - posCurve);
+    } else {
+        badgeOpacity = 0;
+        const avatarT = clamp((p - 0.18) / 0.50, 0, 1);
+        avatarOpacity = Math.round(255 * smoothstep(0.16, 0.48, p));
+        avatarScale = 0.78 + 0.22 * easeOutBackSubtle(avatarT, 0.40);
+        avatarTranslationY = 28 * (1.0 - easeOutQuart(avatarT)) * sf;
+    }
 
-    // Subtle camera focus-pull on the backdrop when entering a password.
-    const focusCurve = backdropFocus ? smoothstep(0.0, 1.0, p) : 0;
+    // 3. Username settles beneath the arriving profile picture AFTER the clock
+    // has fully cleared (p >= 0.34).
+    const nameT = clamp((p - 0.34) / 0.42, 0, 1);
+    const nameOpacity = Math.round(255 * smoothstep(0.34, 0.68, p));
+    const nameScale = 0.95 + 0.05 * easeOutCubic(nameT);
+    const nameTranslationY = 14 * (1.0 - easeOutQuart(nameT)) * sf;
+
+    // 4. Frosted glass password entry pill unfolds smoothly from beneath the
+    // profile header while keyboard focus stays active from frame 0.
+    const inputT = clamp((p - 0.42) / 0.58, 0, 1);
+    const inputEase = easeOutQuart(inputT);
+    const inputOpacity = Math.round(255 * smoothstep(0.42, 0.84, p));
+    const inputScaleX = 0.88 + 0.12 * inputEase;
+    const inputScaleY = 0.92 + 0.08 * inputEase;
+    const inputTranslationY = -10 * (1.0 - inputEase) * sf;
+
+    // 5. Corner menu buttons (Switch User / Login Options).
+    const menuEnter = smoothstep(0.52, 1.0, p);
+    const menuOpacity = Math.round(255 * menuEnter);
+    const menuScale = 0.92 + 0.08 * easeOutCubic(menuEnter);
+
+    // Container-level prompt state stays neutral when heroAvatar drives
+    // per-element transforms directly so the shared avatar never inherits
+    // competing container scale/opacity.
+    const promptVisible = p > 0;
+    const promptOpacity = promptVisible
+        ? (heroAvatar ? 255 : Math.round(255 * smoothstep(0.14, 0.46, p)))
+        : 0;
+
+    // 6. Subtle camera focus-pull on the blurred backdrop.
+    const focusCurve = backdropFocus ? easeOutCubic(p) : 0;
 
     return {
-        promptVisible: p > 0.001,
-        clockVisible: p < 0.999,
+        promptVisible,
+        clockVisible: p < 1,
         clockOpacity,
         clockScale,
         clockTranslationY,
+        hintOpacity,
+        badgeOpacity,
         promptOpacity,
-        promptScale,
-        promptTranslationY,
-        userOpacity: Math.round(255 * userEnter),
-        userTranslationY: 12 * (1 - userEnter) * sf,
-        inputOpacity: Math.round(255 * inputEnter),
-        inputTranslationY: 18 * (1 - inputEnter) * sf,
-        menuOpacity: Math.round(255 * menuEnter),
-        menuScale: 0.95 + 0.05 * menuEnter,
-        backdropBlurDelta: 9.0 * focusCurve,
-        backdropDimDelta: 6.0 * focusCurve,
-        backdropScale: 1.0 + 0.026 * focusCurve,
+        promptScale: 1.0,
+        promptTranslationY: 0,
+        avatarOpacity,
+        avatarScale,
+        avatarTranslationY,
+        nameOpacity,
+        nameScale,
+        nameTranslationY,
+        userOpacity: avatarOpacity,
+        userTranslationY: avatarTranslationY,
+        inputOpacity,
+        inputScaleX,
+        inputScaleY,
+        inputTranslationY,
+        menuOpacity,
+        menuScale,
+        backdropBlurDelta: 12 * focusCurve,
+        backdropDimDelta: 6 * focusCurve,
+        backdropScale: 1.0 + 0.018 * focusCurve,
     };
 }
 
 /**
- * Damped-spring horizontal shake sequence for an incorrect password.
- * Returns [{offsetPx, durationMs}, ...] ending at offsetPx === 0.
+ * Damped horizontal spring keyframes for wrong-password feedback.
+ * Returns an array of `{offsetPx, durationMs}` steps ending cleanly at 0.
  */
-export function dampedShakeKeyframes(amplitude = 13, speedKey = 'smooth', animationsEnabled = true) {
+export function dampedShakeKeyframes(amplitudePx = 13, speedKey = 'smooth', animationsEnabled = true) {
     if (!animationsEnabled)
         return [{offsetPx: 0, durationMs: 0}];
-
-    const amp = Number.isFinite(amplitude) ? Math.max(0, amplitude) : 13;
-    const mul = speedMultiplier(speedKey);
-    const steps = [
-        {ratio: 1.0, ms: 52},
-        {ratio: -0.78, ms: 62},
-        {ratio: 0.52, ms: 60},
-        {ratio: -0.30, ms: 58},
-        {ratio: 0.14, ms: 52},
-        {ratio: 0.0, ms: 48},
+    const amp = Number.isFinite(amplitudePx) ? Math.max(0, amplitudePx) : 13;
+    const pattern = [
+        [1.0, 52],
+        [-0.78, 56],
+        [0.52, 58],
+        [-0.30, 60],
+        [0.14, 62],
+        [0.0, 72],
     ];
-    return steps.map(step => ({
-        offsetPx: Math.round(amp * step.ratio * 10) / 10,
-        durationMs: Math.max(16, Math.round(step.ms * mul)),
+    return pattern.map(([factor, baseMs]) => ({
+        offsetPx: Math.round(amp * factor * 10) / 10,
+        durationMs: scaleDuration(baseMs, speedKey, true),
     }));
 }

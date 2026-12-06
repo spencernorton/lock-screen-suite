@@ -1,3 +1,15 @@
+gnome-shell-extension-lock-screen-suite (2.5.0) resolute; urgency=medium
+
+  * Add a resting lock-screen profile picture badge with shared-element hero
+    morph into the password entry view, non-overlapping clock clearance, and
+    refined frosted-glass prompt styling and authentication feedback.
+  * Suppress lock-screen notification cards and hold MessageTray banner
+    blocking across lock-in, locked, and unlock-reveal transitions so queued
+    banners never flash at top-center over the lock screen.
+  * Fix LockScreenCustomizer.disable() teardown order for live dialogs.
+
+ -- Norvi <apt@globalentry.systems>  Sun, 06 Dec 2026 22:15:00 +0000
+
 gnome-shell-extension-lock-screen-suite (2.4.0) resolute; urgency=medium
 
   * Upgrade lock-screen blur to 16-bit half-float offscreen targets with a

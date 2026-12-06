@@ -78,6 +78,16 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
             'Focus backdrop on password prompt',
             'Subtly deepen blur and zoom the wallpaper while entering your password.'
         ));
+        animGroup.add(this._switchRow(
+            settings, 'lock-screen-avatar',
+            'Show profile picture on lock screen',
+            'Display your profile picture beneath the clock and smoothly morph it into the password prompt.'
+        ));
+        animGroup.add(this._switchRow(
+            settings, 'hide-notifications',
+            'Hide notifications on lock screen',
+            'Suppress floating notification banners and lock-screen notification cards while locked.'
+        ));
         page.add(animGroup);
 
         const previewGroup = new Adw.PreferencesGroup({

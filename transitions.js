@@ -1,8 +1,10 @@
-// Smooth lock-screen, password-prompt, and desktop-reveal animations for
-// GNOME Shell 48-50. Patches UnlockDialog and ScreenShield cleanly while
-// active and restores every prototype and actor property on disable().
+// Smooth lock-screen, profile-picture -> password-entry, and desktop-reveal
+// animations plus lock-screen notification suppression for GNOME Shell 48-50.
+// Patches UnlockDialog and ScreenShield cleanly while active and restores
+// every prototype, actor property, and MessageTray state on disable().
 
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import St from 'gi://St';
@@ -82,6 +84,40 @@ function runBlurTimeline(holder, durationMs, onFrame, onDone) {
     timeline.start();
 }
 
+function getAuthWidgets(dialog) {
+    const prompt = dialog?._authPrompt;
+    const userWidget = prompt?._userWell?.get_child?.() ?? null;
+    return {
+        prompt,
+        userWidget,
+        avatar: userWidget?._avatar ?? null,
+        label: userWidget?._label ?? null,
+        mainBox: prompt?._mainBox ?? null,
+        message: prompt?._message ?? null,
+    };
+}
+
+/**
+ * Sum un-transformed allocation Y offsets from `actor` up to `ancestor`.
+ * Returns null if `actor` has not yet been allocated inside `ancestor`.
+ */
+function allocationOffsetY(actor, ancestor) {
+    if (!actor || !ancestor)
+        return null;
+    let y = 0;
+    let cur = actor;
+    let hops = 0;
+    while (cur && cur !== ancestor && hops < 12) {
+        const box = cur.get_allocation_box?.();
+        if (!box)
+            return null;
+        y += box.y1;
+        cur = cur.get_parent?.();
+        hops++;
+    }
+    return cur === ancestor ? y : null;
+}
+
 export class LockTransitionsController {
     constructor({settings, onBackdropFocus}) {
         this._settings = settings;
@@ -97,7 +133,16 @@ export class LockTransitionsController {
         this._origContinueDeactivate = null;
         this._origResetLockScreen = null;
 
+        this._notifSettings = null;
+        this._notifSettingsChangedId = 0;
+        this._sessionModeId = 0;
+        this._holdingBannerBlock = false;
+        this._bannerBlockedBefore = false;
+        this._bannerReleaseTimeoutId = 0;
+        this._unlockInFlight = false;
+
         this._pendingIdleIds = new Set();
+        this._trackedDialogs = new Set();
         this._unlockGeneration = 0;
         this._enabled = false;
     }
@@ -106,6 +151,16 @@ export class LockTransitionsController {
         if (this._enabled)
             return;
         this._enabled = true;
+
+        try {
+            this._notifSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.notifications'});
+            this._notifSettingsChangedId = this._notifSettings.connect('changed::show-in-lock-screen', () => {
+                for (const dialog of this._trackedDialogs)
+                    this.syncNotifications(dialog);
+            });
+        } catch {
+            this._notifSettings = null;
+        }
 
         const self = this;
         const dialogProto = UnlockDialogModule.UnlockDialog.prototype;
@@ -154,6 +209,13 @@ export class LockTransitionsController {
                 }
             }
         }
+
+        if (Main.sessionMode) {
+            this._sessionModeId = Main.sessionMode.connect('updated', () => {
+                this._onSessionModeUpdated();
+            });
+            this._onSessionModeUpdated();
+        }
     }
 
     disable() {
@@ -161,11 +223,29 @@ export class LockTransitionsController {
             return;
         this._enabled = false;
         this._unlockGeneration++;
+        this._unlockInFlight = false;
+
+        if (this._sessionModeId && Main.sessionMode) {
+            try { Main.sessionMode.disconnect(this._sessionModeId); } catch {}
+            this._sessionModeId = 0;
+        }
+
+        if (this._notifSettingsChangedId && this._notifSettings) {
+            try { this._notifSettings.disconnect(this._notifSettingsChangedId); } catch {}
+            this._notifSettingsChangedId = 0;
+        }
+        this._notifSettings = null;
+
+        this._releaseBannerBlockImmediate();
 
         for (const id of this._pendingIdleIds) {
             try { GLib.source_remove(id); } catch {}
         }
         this._pendingIdleIds.clear();
+
+        for (const dialog of [...this._trackedDialogs])
+            this.teardownDialog(dialog);
+        this._trackedDialogs.clear();
 
         if (Main.screenShield) {
             stopTimeline(Main.screenShield);
@@ -204,13 +284,177 @@ export class LockTransitionsController {
         this._origResetLockScreen = null;
     }
 
+    // ---- Lock-Screen Notification Suppression ----
+
+    _shouldHideNotifications() {
+        if (getBooleanSafe(this._settings, 'hide-notifications', true))
+            return true;
+        try {
+            if (this._notifSettings && !this._notifSettings.get_boolean('show-in-lock-screen'))
+                return true;
+        } catch {}
+        return false;
+    }
+
+    _onSessionModeUpdated() {
+        const locked = Main.sessionMode?.currentMode === 'unlock-dialog' ||
+            Main.screenShield?.locked === true;
+        if (locked) {
+            this._acquireBannerBlock();
+        } else if (!this._unlockInFlight) {
+            this._scheduleBannerRelease();
+        }
+    }
+
+    _acquireBannerBlock() {
+        if (this._bannerReleaseTimeoutId) {
+            try { GLib.source_remove(this._bannerReleaseTimeoutId); } catch {}
+            this._bannerReleaseTimeoutId = 0;
+        }
+
+        const tray = Main.messageTray;
+        if (!tray)
+            return;
+
+        if (!this._holdingBannerBlock) {
+            this._holdingBannerBlock = true;
+            this._bannerBlockedBefore = Boolean(tray._bannerBlocked);
+        }
+
+        // Dismiss any active desktop banner immediately so it never lingers on
+        // top of the lock screen or reappears stale hours later on unlock.
+        try {
+            if (tray._banner &&
+                (tray._notificationState === MessageTray.State.SHOWING ||
+                 tray._notificationState === MessageTray.State.SHOWN)) {
+                tray._hideNotification?.(false);
+            }
+        } catch {}
+
+        try {
+            tray.bannerBlocked = true;
+        } catch {}
+    }
+
+    _scheduleBannerRelease(delayMs = BASE_DURATIONS.bannerReleaseDelay) {
+        if (!this._holdingBannerBlock)
+            return;
+        if (this._bannerReleaseTimeoutId) {
+            try { GLib.source_remove(this._bannerReleaseTimeoutId); } catch {}
+            this._bannerReleaseTimeoutId = 0;
+        }
+
+        const waitMs = Math.max(0, Number.isFinite(delayMs) ? delayMs : 180);
+        this._bannerReleaseTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, waitMs, () => {
+            this._bannerReleaseTimeoutId = 0;
+            const stillLocked = Main.sessionMode?.currentMode === 'unlock-dialog' ||
+                Main.screenShield?.locked === true ||
+                this._unlockInFlight;
+            if (!stillLocked)
+                this._releaseBannerBlockImmediate();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _releaseBannerBlockImmediate() {
+        if (this._bannerReleaseTimeoutId) {
+            try { GLib.source_remove(this._bannerReleaseTimeoutId); } catch {}
+            this._bannerReleaseTimeoutId = 0;
+        }
+        if (!this._holdingBannerBlock)
+            return;
+        this._holdingBannerBlock = false;
+        try {
+            if (Main.messageTray)
+                Main.messageTray.bannerBlocked = this._bannerBlockedBefore;
+        } catch {}
+    }
+
+    _patchNotificationsBox(dialog) {
+        const box = dialog?._notificationsBox;
+        if (!box || box._lssPatched)
+            return;
+        box._lssPatched = true;
+        box._lssOrigUpdateVisibility = box._updateVisibility;
+        box._lssOrigWakeUp = box._wakeUpScreenForSource;
+
+        const self = this;
+        box._updateVisibility = function () {
+            if (self._shouldHideNotifications()) {
+                if (this._notificationBox)
+                    this._notificationBox.visible = false;
+                this.visible = false;
+                return;
+            }
+            box._lssOrigUpdateVisibility.call(this);
+        };
+
+        if (typeof box._lssOrigWakeUp === 'function') {
+            box._wakeUpScreenForSource = function (source) {
+                if (self._shouldHideNotifications())
+                    return;
+                box._lssOrigWakeUp.call(this, source);
+            };
+        }
+
+        this.syncNotifications(dialog);
+    }
+
+    _unpatchNotificationsBox(dialog) {
+        const box = dialog?._notificationsBox;
+        if (!box || !box._lssPatched)
+            return;
+        if (box._lssOrigUpdateVisibility)
+            box._updateVisibility = box._lssOrigUpdateVisibility;
+        if (box._lssOrigWakeUp)
+            box._wakeUpScreenForSource = box._lssOrigWakeUp;
+        box._lssOrigUpdateVisibility = null;
+        box._lssOrigWakeUp = null;
+        box._lssPatched = false;
+        try {
+            box._updateVisibility();
+        } catch {}
+    }
+
+    syncNotifications(dialog) {
+        if (!dialog)
+            return;
+        const box = dialog._notificationsBox;
+        if (box) {
+            try {
+                box._updateVisibility();
+            } catch {}
+        }
+        if (Main.sessionMode?.currentMode === 'unlock-dialog' || Main.screenShield?.locked)
+            this._acquireBannerBlock();
+    }
+
+    // ---- Dialog Decoration & Teardown ----
+
     decorateDialog(dialog) {
         if (!dialog)
             return;
+        this._trackedDialogs.add(dialog);
         dialog._promptBox?.add_style_class_name('lss-prompt-styled');
+        this._patchNotificationsBox(dialog);
+
+        if (Main.sessionMode?.currentMode === 'unlock-dialog' || Main.screenShield?.locked)
+            this._acquireBannerBlock();
+
+        if (!dialog._lssTransDestroyId) {
+            dialog._lssTransDestroyId = dialog.connect('destroy', () => {
+                this._trackedDialogs.delete(dialog);
+                if (!this._unlockInFlight &&
+                    Main.sessionMode?.currentMode !== 'unlock-dialog' &&
+                    !Main.screenShield?.locked) {
+                    this._scheduleBannerRelease();
+                }
+            });
+        }
+
         if (dialog._authPrompt)
             this._enhanceAuthPrompt(dialog);
-        // Re-apply initial state cleanly at current adjustment progress.
+
         const progress = dialog._adjustment?.value ?? 0;
         this._setTransitionProgress(dialog, progress);
     }
@@ -218,18 +462,42 @@ export class LockTransitionsController {
     teardownDialog(dialog) {
         if (!dialog)
             return;
+        this._trackedDialogs.delete(dialog);
         try {
+            if (dialog._lssTransDestroyId) {
+                dialog.disconnect(dialog._lssTransDestroyId);
+                dialog._lssTransDestroyId = 0;
+            }
+            this._unpatchNotificationsBox(dialog);
             dialog._promptBox?.remove_style_class_name('lss-prompt-styled');
-            if (dialog._clock) {
-                dialog._clock.translation_y = 0;
-                dialog._clock.scale_x = 1;
-                dialog._clock.scale_y = 1;
+            dialog._lssHeroMetrics = null;
+
+            for (const actor of [dialog._clock, dialog._lssClock, dialog._lssWeather, dialog._promptBox]) {
+                if (!actor)
+                    continue;
+                actor.remove_all_transitions();
+                actor.opacity = 255;
+                actor.translation_y = 0;
+                actor.scale_x = 1;
+                actor.scale_y = 1;
             }
-            if (dialog._promptBox) {
-                dialog._promptBox.translation_y = 0;
-                dialog._promptBox.scale_x = 1;
-                dialog._promptBox.scale_y = 1;
+            if (dialog._clock?._hint)
+                dialog._clock._hint.opacity = 255;
+
+            const {avatar, label, mainBox, message} = getAuthWidgets(dialog);
+            for (const actor of [avatar, label, mainBox, message]) {
+                if (!actor)
+                    continue;
+                actor.remove_all_transitions();
+                actor.opacity = 255;
+                actor.translation_x = 0;
+                actor.translation_y = 0;
+                actor.scale_x = 1;
+                actor.scale_y = 1;
             }
+            avatar?.remove_style_class_name('lss-auth-verifying');
+            avatar?.remove_style_class_name('lss-auth-success');
+
             if (dialog._backgroundGroup) {
                 for (const widget of dialog._backgroundGroup) {
                     widget.remove_all_transitions();
@@ -241,7 +509,7 @@ export class LockTransitionsController {
         } catch {}
     }
 
-    // ---- Clock <-> Password Prompt ----
+    // ---- Clock <-> Profile Picture -> Password Prompt ----
 
     _speed() {
         return getStringSafe(this._settings, 'animation-speed', 'smooth');
@@ -255,7 +523,69 @@ export class LockTransitionsController {
         return getBooleanSafe(this._settings, 'prompt-backdrop-focus', true);
     }
 
+    _heroAvatarEnabled(dialog) {
+        return getBooleanSafe(this._settings, 'lock-screen-avatar', true) &&
+            Boolean(dialog?._lssAvatarWrap?.visible);
+    }
+
+    _measureHeroMetrics(dialog) {
+        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+        const sf = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+        const badgeFace = dialog?._lssAvatarFace;
+        const stack = dialog?._stack;
+        if (!badgeFace || !stack)
+            return null;
+
+        const [, fy] = badgeFace.get_transformed_position();
+        const [fw, fh] = badgeFace.get_transformed_size();
+        if (!Number.isFinite(fy) || !Number.isFinite(fw) || !Number.isFinite(fh) || fw <= 0 || fh <= 0)
+            return null;
+
+        const badgeCenterY = fy + fh / 2;
+        const badgeSize = fw;
+
+        let [, stackY] = stack.get_transformed_position();
+        if (!Number.isFinite(stackY)) {
+            const mon = Main.layoutManager?.primaryMonitor;
+            stackY = mon ? Math.floor(mon.height / 3) : 0;
+        }
+
+        // AuthPrompt's vertical UserWidget styles its circular Avatar at
+        // 160 * scaleFactor once mapped; before first CSS style pass its width
+        // is GNOME's default 64px, so ignore unstyled widths below 100 * sf.
+        const {avatar} = getAuthWidgets(dialog);
+        let targetSize = 160 * sf;
+        let avOffsetY = 0;
+        if (avatar) {
+            const [aw] = avatar.get_size();
+            if (Number.isFinite(aw) && aw >= 100 * sf) {
+                targetSize = aw;
+                const offset = allocationOffsetY(avatar, stack);
+                if (Number.isFinite(offset) && offset >= 0)
+                    avOffsetY = offset;
+            }
+        }
+
+        const targetCenterY = stackY + avOffsetY + targetSize / 2;
+        const deltaY = badgeCenterY - targetCenterY;
+        if (!Number.isFinite(deltaY) || targetSize <= 0)
+            return null;
+
+        return {
+            avatarStartScale: badgeSize / targetSize,
+            avatarDeltaY: deltaY,
+        };
+    }
+
     _showPrompt(dialog) {
+        // Capture resting badge screen geometry BEFORE _ensureAuthPrompt or
+        // adjustment ease changes anything.
+        if ((dialog._adjustment?.value ?? 0) <= 0.001) {
+            const metrics = this._measureHeroMetrics(dialog);
+            if (metrics)
+                dialog._lssHeroMetrics = metrics;
+        }
+
         dialog._ensureAuthPrompt();
         if (dialog._activePage === dialog._promptBox)
             return;
@@ -268,9 +598,12 @@ export class LockTransitionsController {
             dialog._adjustment.value = 1;
             return;
         }
+        // Apply frame-0 state immediately before the ease ticks so AuthPrompt
+        // never flashes at opacity 255 for one frame on creation.
+        this._setTransitionProgress(dialog, dialog._adjustment.value);
         dialog._adjustment.ease(1, {
             duration,
-            mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
     }
 
@@ -296,8 +629,28 @@ export class LockTransitionsController {
 
     _setTransitionProgress(dialog, progress) {
         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+        const heroAvatar = this._heroAvatarEnabled(dialog);
+
+        if (heroAvatar && progress <= 0.001) {
+            const measured = this._measureHeroMetrics(dialog);
+            if (measured)
+                dialog._lssHeroMetrics = measured;
+        } else if (heroAvatar && !dialog._lssHeroMetrics) {
+            const measured = this._measureHeroMetrics(dialog);
+            if (measured)
+                dialog._lssHeroMetrics = measured;
+        }
+
+        const metrics = dialog._lssHeroMetrics ?? {
+            avatarStartScale: 0.45,
+            avatarDeltaY: 120 * scaleFactor,
+        };
+
         const state = promptTransitionState(progress, scaleFactor, {
             backdropFocus: this._backdropFocusEnabled(),
+            heroAvatar,
+            avatarStartScale: metrics.avatarStartScale,
+            avatarDeltaY: metrics.avatarDeltaY,
         });
 
         dialog._promptBox.visible = state.promptVisible;
@@ -310,12 +663,46 @@ export class LockTransitionsController {
             });
         }
 
+        // Keep dialog._clock container neutral so _lssAvatarWrap preserves exact
+        // layout coordinates for the shared-element handoff; animate the clock,
+        // weather, and hint actors cleanly out of the way before the avatar peaks.
         dialog._clock.set({
-            opacity: state.clockOpacity,
-            scale_x: state.clockScale,
-            scale_y: state.clockScale,
-            translation_y: state.clockTranslationY,
+            opacity: 255,
+            scale_x: 1,
+            scale_y: 1,
+            translation_y: 0,
         });
+
+        const clockParts = [];
+        if (dialog._lssClock)
+            clockParts.push(dialog._lssClock);
+        if (dialog._lssWeather)
+            clockParts.push(dialog._lssWeather);
+        if (clockParts.length === 0) {
+            if (dialog._clock._time)
+                clockParts.push(dialog._clock._time);
+            if (dialog._clock._date)
+                clockParts.push(dialog._clock._date);
+        }
+
+        for (const part of clockParts) {
+            part.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+            part.set({
+                opacity: state.clockOpacity,
+                scale_x: state.clockScale,
+                scale_y: state.clockScale,
+                translation_y: state.clockTranslationY,
+            });
+        }
+
+        if (dialog._clock._hint)
+            dialog._clock._hint.opacity = heroAvatar ? 0 : state.hintOpacity;
+
+        if (dialog._lssAvatarWrap) {
+            dialog._lssAvatarWrap.opacity = heroAvatar ? state.badgeOpacity : 0;
+            if (dialog._lssAvatarButton)
+                dialog._lssAvatarButton.reactive = heroAvatar && progress <= 0.001;
+        }
 
         dialog._promptBox.set({
             opacity: state.promptOpacity,
@@ -324,20 +711,45 @@ export class LockTransitionsController {
             translation_y: state.promptTranslationY,
         });
 
-        // Subtle internal stagger on AuthPrompt's user header and input pill.
-        const authPrompt = dialog._authPrompt;
-        if (authPrompt) {
-            if (authPrompt._userWell) {
-                authPrompt._userWell.set({
-                    opacity: state.userOpacity,
-                    translation_y: state.userTranslationY,
+        // Drive AuthPrompt's individual elements: shared-element profile avatar,
+        // username label, glass password pill, and hint/error message.
+        const {prompt, avatar, label, mainBox, message} = getAuthWidgets(dialog);
+        if (prompt) {
+            if (prompt._userWell) {
+                prompt._userWell.set({
+                    opacity: 255,
+                    translation_y: 0,
                 });
             }
-            if (authPrompt._mainBox) {
-                authPrompt._mainBox.set({
+            if (avatar) {
+                avatar.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                avatar.set({
+                    opacity: state.avatarOpacity,
+                    scale_x: state.avatarScale,
+                    scale_y: state.avatarScale,
+                    translation_y: state.avatarTranslationY,
+                });
+            }
+            if (label) {
+                label.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                label.set({
+                    opacity: state.nameOpacity,
+                    scale_x: state.nameScale,
+                    scale_y: state.nameScale,
+                    translation_y: state.nameTranslationY,
+                });
+            }
+            if (mainBox) {
+                mainBox.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                mainBox.set({
                     opacity: state.inputOpacity,
+                    scale_x: state.inputScaleX,
+                    scale_y: state.inputScaleY,
                     translation_y: state.inputTranslationY,
                 });
+            }
+            if (message && message.text) {
+                message.opacity = Math.min(255, state.inputOpacity);
             }
         }
 
@@ -357,7 +769,7 @@ export class LockTransitionsController {
         });
     }
 
-    // ---- AuthPrompt feedback (responsive spinner + damped-spring shake) ----
+    // ---- AuthPrompt feedback (verifying glow, spinner, damped-spring shake) ----
 
     _enhanceAuthPrompt(dialog) {
         const prompt = dialog._authPrompt;
@@ -367,9 +779,27 @@ export class LockTransitionsController {
 
         const self = this;
 
-        // Faster, smooth spinner reveal (~160ms instead of stock 1000ms).
+        // Re-apply pivots and transition state whenever AuthPrompt rebuilds its
+        // UserWidget inside setUser() (e.g. on initial reset or retry).
+        if (typeof prompt.setUser === 'function') {
+            const origSetUser = prompt.setUser.bind(prompt);
+            prompt.setUser = function (user) {
+                origSetUser(user);
+                const {avatar, label} = getAuthWidgets(dialog);
+                avatar?.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                label?.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                if (dialog._adjustment)
+                    self._setTransitionProgress(dialog, dialog._adjustment.value);
+            };
+        }
+
+        // Faster, smooth spinner reveal (~160 ms instead of stock 1000 ms) plus
+        // a subtle verifying ring highlight on the profile picture.
         if (typeof prompt.startSpinning === 'function') {
             prompt.startSpinning = function () {
+                const {avatar} = getAuthWidgets(dialog);
+                avatar?.add_style_class_name('lss-auth-verifying');
+
                 const spinner = this._spinner;
                 if (!spinner)
                     return;
@@ -398,11 +828,22 @@ export class LockTransitionsController {
             };
         }
 
+        if (typeof prompt.stopSpinning === 'function') {
+            const origStop = prompt.stopSpinning.bind(prompt);
+            prompt.stopSpinning = function () {
+                const {avatar} = getAuthWidgets(dialog);
+                avatar?.remove_style_class_name('lss-auth-verifying');
+                origStop();
+            };
+        }
+
         // Replace linear wrong-password wiggle with a damped spring + brief error rim.
         const origFailed = prompt._onVerificationFailed?.bind(prompt);
         if (origFailed) {
             prompt._onVerificationFailed = function (userVerifier, serviceName, canRetry) {
                 const wasQuerying = this._queryingService === serviceName;
+                const {avatar} = getAuthWidgets(dialog);
+                avatar?.remove_style_class_name('lss-auth-verifying');
                 origFailed(userVerifier, serviceName, canRetry);
                 if (wasQuerying && this._entry)
                     self._dampedShakeEntry(this._entry);
@@ -417,6 +858,10 @@ export class LockTransitionsController {
                 entry.remove_style_class_name('lss-auth-error');
             }, prompt);
         }
+
+        // Ensure freshly created widgets inherit the current transition frame.
+        if (dialog._adjustment)
+            this._setTransitionProgress(dialog, dialog._adjustment.value);
     }
 
     _dampedShakeEntry(entry) {
@@ -456,6 +901,7 @@ export class LockTransitionsController {
                 return;
             }
             const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+            const {avatar, label, mainBox, message} = getAuthWidgets(dialog);
             let called = false;
             const done = () => {
                 if (called)
@@ -463,16 +909,53 @@ export class LockTransitionsController {
                 called = true;
                 onComplete();
             };
-            promptBox.remove_all_transitions();
-            promptBox.ease({
-                opacity: 0,
-                scale_x: 0.985,
-                scale_y: 0.985,
-                translation_y: -12 * scaleFactor,
-                duration,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                onStopped: done,
-            });
+
+            // Give the profile picture a brief, confident lift & subtle ring gleam
+            // while the name and password pill tuck smoothly away before the
+            // optical desktop reveal begins.
+            if (avatar) {
+                avatar.remove_style_class_name('lss-auth-verifying');
+                avatar.add_style_class_name('lss-auth-success');
+                avatar.remove_all_transitions();
+                avatar.set_pivot_point(CENTER_PIVOT.x, CENTER_PIVOT.y);
+                avatar.ease({
+                    opacity: 0,
+                    scale_x: 1.055,
+                    scale_y: 1.055,
+                    translation_y: -14 * scaleFactor,
+                    duration,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onStopped: done,
+                });
+            }
+
+            for (const actor of [label, mainBox, message]) {
+                if (!actor)
+                    continue;
+                actor.remove_all_transitions();
+                actor.ease({
+                    opacity: 0,
+                    scale_x: 0.96,
+                    scale_y: 0.96,
+                    translation_y: -10 * scaleFactor,
+                    duration: Math.max(16, Math.round(duration * 0.85)),
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+            }
+
+            if (!avatar) {
+                promptBox.remove_all_transitions();
+                promptBox.ease({
+                    opacity: 0,
+                    scale_x: 0.985,
+                    scale_y: 0.985,
+                    translation_y: -12 * scaleFactor,
+                    duration,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onStopped: done,
+                });
+            }
+
             if (dialog._menuButtons) {
                 dialog._menuButtons.ease({
                     opacity: 0,
@@ -501,15 +984,22 @@ export class LockTransitionsController {
     }
 
     _continueDeactivate(shield, animate) {
+        // Hold MessageTray banners blocked BEFORE popMode('unlock-dialog') so
+        // queued notifications never flash at top-center over the lock screen
+        // before user-mode notification extensions finish re-enabling.
+        this._acquireBannerBlock();
+
         const animOn = animationsEnabled();
         if (!animate || shield._isGreeter || !animOn || !shield._dialog) {
             this._origContinueDeactivate.call(shield, animate);
+            this._scheduleBannerRelease();
             return;
         }
 
         const style = this._style();
         const speed = this._speed();
         const gen = ++this._unlockGeneration;
+        this._unlockInFlight = true;
         stopTimeline(shield);
 
         // Preserve stock ScreenShield state-machine & modal teardown order.
@@ -546,8 +1036,11 @@ export class LockTransitionsController {
             dialog._lssAtmosphere.opacity = 0;
 
         this._scheduleIdle(() => {
-            if (!this._enabled || gen !== this._unlockGeneration || !shield._lockDialogGroup)
+            if (!this._enabled || gen !== this._unlockGeneration || !shield._lockDialogGroup) {
+                this._unlockInFlight = false;
+                this._scheduleBannerRelease();
                 return;
+            }
 
             const group = shield._lockDialogGroup;
             let completed = false;
@@ -555,11 +1048,13 @@ export class LockTransitionsController {
                 if (completed)
                     return;
                 completed = true;
+                this._unlockInFlight = false;
                 stopTimeline(shield);
                 group.remove_all_transitions();
                 group.opacity = 255;
                 group.translation_y = 0;
                 shield._completeDeactivate();
+                this._scheduleBannerRelease();
             };
 
             if (style === 'slide') {
@@ -594,8 +1089,8 @@ export class LockTransitionsController {
             // Smoothly unblur and subtly zoom in UV space (strictly clipped to
             // each monitor) using LockBlurEffect's cached downsample pyramid
             // while crossfading the shield away into the ready desktop.
-            const targetRadiusFactor = style === 'fade' ? 0.45 : 0.08;
-            const targetZoom = style === 'reveal' ? 1.038 : 1.0;
+            const targetRadiusFactor = style === 'fade' ? 0.45 : 0.06;
+            const targetZoom = style === 'reveal' ? 1.042 : 1.0;
             runBlurTimeline(shield, duration, progress => {
                 const eased = easeOutCubic(progress);
                 for (const item of startStates) {
@@ -626,7 +1121,9 @@ export class LockTransitionsController {
 
     _resetLockScreen(shield, params) {
         this._unlockGeneration++;
+        this._unlockInFlight = false;
         stopTimeline(shield);
+        this._acquireBannerBlock();
 
         const animOn = animationsEnabled();
         const style = this._style();

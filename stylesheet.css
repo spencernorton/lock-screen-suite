@@ -14,6 +14,33 @@
     margin-top: 36px;
 }
 
+/* Compact circular profile picture badge below the lock-screen clock. */
+.lss-lock-avatar-wrap {
+    margin-top: 30px;
+}
+
+.lss-lock-avatar-button {
+    padding: 0;
+    border-radius: 999px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.lss-lock-avatar {
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+    border: 2px solid rgba(255, 255, 255, 0.32);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+    transition: border-color 180ms ease-out,
+                box-shadow 220ms ease-out;
+}
+
+.lss-lock-avatar-button:hover .lss-lock-avatar {
+    border-color: rgba(255, 255, 255, 0.62);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
+}
+
 /* Atmosphere particles. One shared style per kind, so hundreds of
  * particles do not each carry an inline style to resolve. */
 .lss-atmo-drop {
@@ -36,60 +63,81 @@
     background-color: rgba(0, 0, 0, 0);
 }
 
-/* Refined translucent glass password entry and buttons on the unlock prompt. */
+/* Refined translucent glass password prompt, framed profile picture, and controls. */
+.lss-prompt-styled .user-avatar {
+    border: 2px solid rgba(255, 255, 255, 0.34);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+    transition: border-color 200ms ease-out,
+                box-shadow 240ms ease-out;
+}
+
+.lss-prompt-styled .user-avatar.lss-auth-verifying {
+    border: 3px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.44);
+}
+
+.lss-prompt-styled .user-avatar.lss-auth-success {
+    border: 3px solid rgba(154, 240, 196, 0.88);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38);
+}
+
+.lss-prompt-styled .user-widget-label {
+    font-weight: 500;
+    color: #ffffff;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.42);
+}
+
 .lss-prompt-styled .login-dialog-prompt-entry {
     border-radius: 14px;
     padding: 10px 16px;
-    background-color: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    background-color: rgba(20, 22, 28, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.28);
     color: #ffffff;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.30);
     transition: background-color 180ms ease-out,
                 border-color 180ms ease-out,
                 box-shadow 220ms ease-out;
 }
 
 .lss-prompt-styled .login-dialog-prompt-entry:hover {
-    background-color: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.30);
+    background-color: rgba(24, 27, 35, 0.44);
+    border-color: rgba(255, 255, 255, 0.38);
     color: #ffffff;
 }
 
 .lss-prompt-styled .login-dialog-prompt-entry:focus {
-    background-color: rgba(255, 255, 255, 0.20);
-    border-color: rgba(255, 255, 255, 0.44);
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.32),
-                inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+    background-color: rgba(24, 27, 35, 0.50);
+    border: 1px solid rgba(255, 255, 255, 0.58);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.36);
     color: #ffffff;
 }
 
 .lss-prompt-styled .login-dialog-prompt-entry:insensitive {
-    background-color: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.14);
-    color: rgba(255, 255, 255, 0.60);
+    background-color: rgba(20, 22, 28, 0.24);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.62);
 }
 
 .lss-prompt-styled .login-dialog-prompt-entry StLabel.hint-text {
-    color: rgba(255, 255, 255, 0.68);
+    color: rgba(255, 255, 255, 0.72);
 }
 
 .lss-prompt-styled .login-dialog-prompt-entry.lss-auth-error,
 .lss-prompt-styled .login-dialog-prompt-entry.lss-auth-error:focus {
-    border-color: rgba(255, 118, 118, 0.80);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.30),
-                inset 0 0 0 2px rgba(255, 110, 110, 0.85) !important;
+    border: 2px solid rgba(255, 118, 118, 0.88);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
 }
 
 .lss-prompt-styled .login-dialog-button.cancel-button {
     border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.20);
+    background-color: rgba(20, 22, 28, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.24);
     transition: background-color 160ms ease-out,
                 border-color 160ms ease-out;
 }
 
 .lss-prompt-styled .login-dialog-button.cancel-button:hover,
 .lss-prompt-styled .login-dialog-button.cancel-button:focus {
-    background-color: rgba(255, 255, 255, 0.24);
-    border-color: rgba(255, 255, 255, 0.34);
+    background-color: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.40);
 }
