@@ -58,6 +58,11 @@ function stopTimeline(holder, prop = '_lssBlurTimeline') {
     holder[prop] = null;
 }
 
+// A paint failure can replace the effect halfway through a transition.
+function timelineBlur({effect}) {
+    return effect?._failed ? effect._fallback : effect;
+}
+
 function runBlurTimeline(holder, durationMs, onFrame, onDone) {
     stopTimeline(holder);
     if (durationMs <= 0) {
@@ -1094,16 +1099,17 @@ export class LockTransitionsController {
             runBlurTimeline(shield, duration, progress => {
                 const eased = easeOutCubic(progress);
                 for (const item of startStates) {
-                    if (!item.effect || item.effect._failed)
+                    const effect = timelineBlur(item);
+                    if (!effect)
                         continue;
                     if (item.radius > 0.1) {
-                        item.effect.radius = item.radius * (1 - eased * (1 - targetRadiusFactor));
+                        effect.radius = item.radius * (1 - eased * (1 - targetRadiusFactor));
                     }
                     if (item.brightness < 0.999) {
-                        item.effect.brightness = item.brightness + (1.0 - item.brightness) * eased * 0.65;
+                        effect.brightness = item.brightness + (1.0 - item.brightness) * eased * 0.65;
                     }
-                    if ('zoom' in item.effect && style === 'reveal') {
-                        item.effect.zoom = item.zoom + (targetZoom - item.zoom) * eased;
+                    if ('zoom' in effect && style === 'reveal') {
+                        effect.zoom = item.zoom + (targetZoom - item.zoom) * eased;
                     }
                 }
             });
@@ -1179,12 +1185,13 @@ export class LockTransitionsController {
             runBlurTimeline(shield, duration, progress => {
                 const eased = easeOutCubic(progress);
                 for (const item of targets) {
-                    if (!item.effect || item.effect._failed)
+                    const effect = timelineBlur(item);
+                    if (!effect)
                         continue;
                     if (item.targetRadius > 1.0)
-                        item.effect.radius = item.targetRadius * (0.15 + 0.85 * eased);
-                    if ('zoom' in item.effect)
-                        item.effect.zoom = 1.032 - 0.032 * eased;
+                        effect.radius = item.targetRadius * (0.15 + 0.85 * eased);
+                    if ('zoom' in effect)
+                        effect.zoom = 1.032 - 0.032 * eased;
                 }
             });
         }
@@ -1196,11 +1203,12 @@ export class LockTransitionsController {
             shown = true;
             group.opacity = 255;
             for (const item of targets) {
-                if (item.effect && !item.effect._failed) {
+                const effect = timelineBlur(item);
+                if (effect) {
                     if (item.targetRadius > 0)
-                        item.effect.radius = item.targetRadius;
-                    if ('zoom' in item.effect)
-                        item.effect.zoom = 1.0;
+                        effect.radius = item.targetRadius;
+                    if ('zoom' in effect)
+                        effect.zoom = 1.0;
                 }
             }
             shield._lockScreenShown({fadeToBlack, animateFade: true});

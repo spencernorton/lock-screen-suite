@@ -23,6 +23,7 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 
@@ -263,6 +264,9 @@ export const LockBlurEffect = GObject.registerClass({
         this._pyramidLevelsBuilt = 0;
         this._blurValid = false;
         this._failed = false;
+        this._retrying = false;
+        this._recoveryId = 0;
+        this._fallback = null;
         super._init(params);
     }
 
@@ -279,10 +283,7 @@ export const LockBlurEffect = GObject.registerClass({
         // _pyramidValid stays true so live blur animations reuse the captured
         // 4K source and downsample levels without re-rendering the actor.
         this._blurValid = false;
-        if (clamped <= 0.05 && this._brightness >= 0.999 && this._zoom <= 1.0005)
-            this._releaseTargets();
-        this.queue_repaint();
-        this.notify('radius');
+        this._changed('radius');
     }
 
     get brightness() {
@@ -296,8 +297,7 @@ export const LockBlurEffect = GObject.registerClass({
         this._brightness = clamped;
         if (this._outputPipeline)
             setFloat(this._outputPipeline, 'brightness', clamped);
-        this.queue_repaint();
-        this.notify('brightness');
+        this._changed('brightness');
     }
 
     get zoom() {
@@ -311,17 +311,62 @@ export const LockBlurEffect = GObject.registerClass({
         this._zoom = clamped;
         if (this._outputPipeline)
             setFloat(this._outputPipeline, 'zoom', clamped);
+        this._changed('zoom');
+    }
+
+    _isNeutral() {
+        return this._radius <= 0.05 && this._brightness >= 0.999 && this._zoom <= 1.0005;
+    }
+
+    _changed(property) {
+        if (this._isNeutral())
+            this._releaseTargets();
         this.queue_repaint();
-        this.notify('zoom');
+        this.notify(property);
     }
 
     vfunc_set_actor(actor) {
+        if (this._recoveryId) {
+            GLib.source_remove(this._recoveryId);
+            this._recoveryId = 0;
+        }
         if (!actor)
             this._releaseTargets();
         this._pyramidValid = false;
         this._pyramidLevelsBuilt = 0;
         this._blurValid = false;
         super.vfunc_set_actor(actor);
+    }
+
+    // Never mutate the actor's effect list while building its paint graph.
+    // Retry one lost allocation, then let Shell handle this wallpaper.
+    _recover(actor) {
+        this._failed = true;
+        this._releaseTargets();
+        this._recoveryId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._recoveryId = 0;
+            if (this.get_actor() !== actor || actor.get_effect('blur') !== this)
+                return GLib.SOURCE_REMOVE;
+            if (!this._retrying) {
+                this._retrying = true;
+                this._failed = false;
+                this.queue_repaint();
+            } else {
+                try {
+                    const fallback = new Shell.BlurEffect({
+                        name: 'blur',
+                        radius: Math.round(this._radius),
+                        brightness: this._brightness,
+                    });
+                    actor.remove_effect(this);
+                    actor.add_effect_with_name('blur', fallback);
+                    this._fallback = fallback;
+                } catch (e) {
+                    console.warn(`[lock-screen-suite] Shell blur unavailable: ${e}`);
+                }
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _releaseTargets() {
@@ -454,7 +499,7 @@ export const LockBlurEffect = GObject.registerClass({
         if (logicalW <= 0 || logicalH <= 0)
             return;
 
-        if (this._failed || (this._radius <= 0.05 && this._brightness >= 0.999 && this._zoom <= 1.0005)) {
+        if (this._failed || this._isNeutral()) {
             node.add_child(new Clutter.ActorNode(actor, -1));
             this._pyramidValid = false;
             this._pyramidLevelsBuilt = 0;
@@ -552,10 +597,10 @@ export const LockBlurEffect = GObject.registerClass({
                 x1: 0, y1: 0, x2: logicalW, y2: logicalH,
             }));
             node.add_child(outNode);
+            this._retrying = false;
         } catch (e) {
             console.warn(`[lock-screen-suite] Pyramid blur fallback: ${e}`);
-            this._failed = true;
-            this._releaseTargets();
+            this._recover(actor);
             node.add_child(new Clutter.ActorNode(actor, -1));
         }
     }
