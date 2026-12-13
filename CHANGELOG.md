@@ -2,6 +2,12 @@
 
 All notable changes to Lock Screen Suite are documented here.
 
+## Unreleased
+
+- Release wallpaper textures when the last of blur, dimming and zoom returns
+  to neutral, regardless of animation order. Retry a failed render once and
+  continue with Shell blur if the custom renderer still fails.
+
 ## 2.5.0 — 2026-12-06
 
 - Add a resting circular profile picture badge below the lock-screen clock

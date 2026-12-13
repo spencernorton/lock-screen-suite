@@ -1,3 +1,5 @@
+import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {UnlockDialog} from 'resource:///org/gnome/shell/ui/unlockDialog.js';
 
@@ -49,6 +51,7 @@ export async function exercise(extension, {wait, expect, phase}) {
     expect(dialog._lssAvatarWrap.opacity === 255, 'Resting avatar badge did not return cleanly at progress=0');
 
     if (phase === 'reenabled') {
+        await checkBlurLifecycle(blur.constructor, wait, expect);
         dialog.destroy();
         dialog = null;
     }
@@ -70,4 +73,63 @@ export async function disabled({expect}) {
     expect(!Main.messageTray?._bannerBlocked, 'Disabling left MessageTray banners blocked');
     dialog.destroy();
     dialog = null;
+}
+
+async function checkBlurLifecycle(Effect, wait, expect) {
+    const widget = new St.Widget({width: 160, height: 120, style: 'background-color: #435566;'});
+    Main.uiGroup.add_child(widget);
+    const blur = new Effect({name: 'blur'});
+    widget.add_effect_with_name('blur', blur);
+    const until = async condition => {
+        for (let i = 0; i < 60 && !condition(); i++)
+            await wait(50);
+        return condition();
+    };
+    try {
+        const neutral = {radius: 0, zoom: 1, brightness: 1};
+        for (const order of ['rzb', 'rbz', 'zrb', 'zbr', 'brz', 'bzr']) {
+            blur.set({radius: 43, zoom: 1.03, brightness: 0.8});
+            expect(await until(() => blur._pyramidValid), 'No pyramid before reset');
+            for (const [index, key] of [...order].entries()) {
+                const name = {r: 'radius', z: 'zoom', b: 'brightness'}[key];
+                blur[name] = neutral[name];
+                expect((blur._downTargets.length === 0) === (index === 2), 'Incorrect release: ' + order);
+            }
+            expect(!blur._upTargets.length && !blur._outputPipeline, 'Neutral retained resources');
+        }
+
+        const ensure = blur._ensureTargets.bind(blur);
+        let calls = 0;
+        blur._ensureTargets = (...args) => {
+            if (++calls === 1)
+                throw new Error('test transient failure');
+            ensure(...args);
+        };
+        blur.radius = 32;
+        expect(await until(() => blur._pyramidValid && calls >= 2), 'Transient error did not recover');
+        expect(widget.get_effect('blur') === blur, 'Transient error replaced the renderer');
+
+        calls = 0;
+        blur._ensureTargets = () => {
+            calls++;
+            throw new Error('test persistent failure');
+        };
+        blur.set({radius: 38, brightness: 0.72});
+        expect(await until(() => widget.get_effect('blur') instanceof Shell.BlurEffect), 'No Shell fallback');
+        const stock = widget.get_effect('blur');
+        expect(calls === 2 && stock.radius === 38 && Math.abs(stock.brightness - 0.72) < 0.001,
+            'Fallback lost visual state or retried too often');
+        expect(!blur._downTargets.length && !blur._recoveryId, 'Failed renderer retained resources');
+
+        widget.remove_effect(stock);
+        const detached = new Effect({name: 'blur'});
+        widget.add_effect_with_name('blur', detached);
+        detached._recover(widget);
+        widget.remove_effect(detached);
+        widget.add_effect_with_name('blur', stock);
+        await wait(100);
+        expect(!detached._recoveryId && widget.get_effect('blur') === stock, 'Recovery survived detach');
+    } finally {
+        widget.destroy();
+    }
 }
