@@ -1,10 +1,10 @@
 Source: gnome-shell-extension-lock-screen-suite
 Section: gnome
 Priority: optional
-Maintainer: Norvi <apt@globalentry.systems>
+Maintainer: NorviTech <apt@globalentry.systems>
 Build-Depends: debhelper-compat (= 13)
-Standards-Version: 4.6.2
-Homepage: https://github.com/spencercnorton/lock-screen-suite
+Standards-Version: 4.7.2
+Homepage: https://github.com/spencernorton/lock-screen-suite
 Rules-Requires-Root: no
 
 Package: gnome-shell-extension-lock-screen-suite
@@ -14,6 +14,7 @@ Depends:
  gnome-shell (>= 48~),
  gnome-shell (<< 51~),
  gir1.2-soup-3.0
+Recommends: norvi-archive-keyring
 Description: GNOME Shell extension: per-monitor lock screen, clock and weather
  Gives the GNOME Shell lock screen a wallpaper per monitor with blur and dim,
  its own clock layout, and the current weather with an animated icon. The

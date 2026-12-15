@@ -11,7 +11,7 @@
         "user",
         "unlock-dialog"
     ],
-    "url": "https://github.com/spencercnorton/lock-screen-suite",
+    "url": "https://github.com/spencernorton/lock-screen-suite",
     "settings-schema": "org.gnome.shell.extensions.lock-screen-suite",
     "gettext-domain": "lock-screen-suite",
     "version": 10,
