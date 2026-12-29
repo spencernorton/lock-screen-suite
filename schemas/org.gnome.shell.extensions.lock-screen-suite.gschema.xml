@@ -36,14 +36,19 @@
     <!-- Animations -->
     <key name="unlock-animation-style" type="s">
       <choices>
+        <choice value="dive"/>
+        <choice value="glide"/>
+        <choice value="unfold"/>
+        <choice value="horizon"/>
+        <choice value="bloom"/>
+        <choice value="cascade"/>
         <choice value="reveal"/>
         <choice value="fade"/>
         <choice value="slide"/>
       </choices>
-      <default>"reveal"</default>
-      <summary>Transition style when locking and unlocking</summary>
-      <description>Choose between a smooth optical unblur reveal, a minimal
-      crossfade, or an eased curtain slide.</description>
+      <default>"dive"</default>
+      <summary>Transition style when signing in, locking, and unlocking</summary>
+      <description>Choose the multi-monitor animation style played when signing in to the desktop or unlocking the screen.</description>
     </key>
     <key name="animation-speed" type="s">
       <choices>
@@ -60,8 +65,12 @@
       <description>Subtly deepen blur, dim, and scale on the wallpaper while
       the password prompt is active.</description>
     </key>
+    <key name="lock-screen-logo" type="s">
+      <default>''</default>
+      <summary>Optional local SVG logo for the lock screen</summary>
+    </key>
     <key name="lock-screen-avatar" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Show profile picture on lock screen</summary>
       <description>Display a compact circular profile picture beneath the
       lock-screen clock that smoothly morphs into the password prompt.</description>
@@ -74,6 +83,23 @@
     </key>
 
     <!-- Clock -->
+    <key name="clock-face" type="s">
+      <choices>
+        <choice value="crystal"/>
+        <choice value="orbit"/>
+        <choice value="digital"/>
+      </choices>
+      <default>"crystal"</default>
+      <summary>Lock screen clock face</summary>
+    </key>
+    <key name="crystal-show-numbers" type="b">
+      <default>true</default>
+      <summary>Show the four quarter hours on Crystal</summary>
+    </key>
+    <key name="orbit-show-numbers" type="b">
+      <default>false</default>
+      <summary>Show the four quarter hours on Orbit</summary>
+    </key>
     <key name="clock-enabled" type="b">
       <default>true</default>
       <summary>Show the lock screen clock</summary>
@@ -88,12 +114,12 @@
     </key>
     <key name="clock-show-date" type="b">
       <default>true</default>
-      <summary>Show date under clock</summary>
+      <summary>Show the date with the clock</summary>
     </key>
     <key name="clock-font-size" type="i">
       <default>112</default>
       <range min="32" max="320"/>
-      <summary>Clock font size in pixels</summary>
+      <summary>Clock size reference in pixels</summary>
     </key>
     <key name="clock-font-weight" type="s">
       <choices>
@@ -160,10 +186,12 @@
     </key>
     <key name="weather-atmosphere" type="b">
       <default>true</default>
-      <summary>Show the weather atmosphere around the clock</summary>
-      <description>Rain, snow, fog, clouds and stars across the whole
-      lock screen, placed against sky detected in the wallpaper. Turning
-      this off keeps the weather line under the clock with no effects.</description>
+      <summary>Show the weather in the wallpaper</summary>
+      <description>Rain, snow and fog in front of the wallpaper on every
+      monitor. On a prepared photo they take their place in the landscape,
+      with moving clouds, lightning and stars. Turning this off keeps the
+      weather line under the clock. A program that prepares photos should
+      stop as well.</description>
     </key>
     <key name="weather-atmosphere-density" type="i">
       <default>100</default>
@@ -172,10 +200,11 @@
     </key>
     <key name="weather-grading" type="b">
       <default>true</default>
-      <summary>Grade the wallpaper for the weather</summary>
-      <description>Adjust blur, dim and tint per condition on top of your
-      own wallpaper settings — cooler and darker for rain, softer for
-      fog, and a night grade measured from the wallpaper's sky.</description>
+      <summary>Adjust the wallpaper to the time of day and the weather</summary>
+      <description>Show the prepared version of the photo for the light and
+      weather outside: dawn, day, dusk, night, cloud, rain or snow. Turning
+      this off keeps the photo as it was taken, with the effects over
+      it.</description>
     </key>
     <key name="weather-lightning" type="b">
       <default>true</default>

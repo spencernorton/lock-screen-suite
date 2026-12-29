@@ -1,14 +1,14 @@
 # Demonstration
 
-The real GNOME lock dialog in an isolated session, with a generated wallpaper and weather disabled.
+The real GNOME lock dialog in an isolated session, with a computed wallpaper and
+a made-up weather reading. The wallpaper has not been prepared for the weather.
 
 - [GIF](lock-screen.gif) · [reduced-motion still](lock-screen-still.png)
-- Source: [lock-screen-suite at `a5f98dc3b1d9`](https://github.com/spencernorton/lock-screen-suite/tree/a5f98dc3b1d91c9c4f97a5a2e60c1d8af1299cf2)
-- Runtime: GNOME Shell 50.1 on Ubuntu 26.04, using an isolated home and session bus.
-- 8 seconds; 48 frames; 60,142 bytes.
-- GIF SHA-256: `3e19670653b05b5ea98c3a10d6ecbe104c9f2ab1c09e9febad6952685f8ed815`
+- Source: the code of version 3.0.0; the wallpaper is computed by [`wallpaper.py`](wallpaper.py)
+- Runtime: GNOME Shell 50.1 on Ubuntu 26.04, using an isolated home and session bus, without a network.
+- 20 frames at 12 per second; 2,912,150 bytes.
+- GIF SHA-256: `872947af26226458ef20db7474c2ef1dce019a2fbb9e532e54801667d4ed499d`
 
-Frames are captures of the real interface and are sampled at six frames per
-second. The still and GIF contain only rendered pixels, without text metadata.
-This is documentary footage; it does not establish a new package or hardware
-qualification. Public source and normal CI remain the release evidence.
+Frames are captures of the real interface. The weather was moved on by a twelfth
+of a second for each one, so the rain falls at its real speed. The still and GIF
+contain only rendered pixels, without text metadata.

@@ -16,18 +16,17 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as UnlockDialogModule from 'resource:///org/gnome/shell/ui/unlockDialog.js';
 
+import {addBrandMark} from './brandMark.js';
+import {clusterTop} from './dialMath.js';
 import {LockClockWidget} from './clockWidget.js';
 import {WeatherWidget} from './weatherWidget.js';
 import {WeatherService} from './weatherService.js';
-import {AtmosphereGroup, clearSkyCache, conditionGrade} from './atmosphere.js';
+import {Atmosphere} from './atmosphere.js';
 import {createLockBlurEffect} from './blurEffect.js';
 import {LockTransitionsController} from './transitions.js';
 
-// Marker property attached to background actors we built so we can tell them
-// apart from upstream ones in _applyBackgroundEffectsTo.
-const OUR_BG_MARKER = '_lssCustomBg';
 const CENTER_PIVOT = new Graphene.Point({x: 0.5, y: 0.5});
-const LOCK_AVATAR_SIZE = 72;
+const LOCK_AVATAR_SIZE = 104;
 
 function getBooleanSafe(settings, key, fallback) {
     try {
@@ -50,7 +49,6 @@ export class LockScreenCustomizer {
         this._settingsChangedId = 0;
         this._lastPayload = null;
         this._unsubscribeGrade = null;
-        this._screensaverSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
     }
 
     enable() {
@@ -59,8 +57,7 @@ export class LockScreenCustomizer {
         this._lastPayload = this._weatherService.getCachedPayload();
         this._unsubscribeGrade = this._weatherService.subscribe(p => {
             this._lastPayload = p;
-            for (const dialog of this._liveDialogs)
-                this._applyBackgroundEffectsTo(dialog);
+            this._syncWeather();
         });
 
         const proto = UnlockDialogModule.UnlockDialog.prototype;
@@ -144,7 +141,6 @@ export class LockScreenCustomizer {
 
         this._weatherService?.destroy();
         this._weatherService = null;
-        clearSkyCache();
     }
 
     // ---- background construction ----
@@ -157,15 +153,6 @@ export class LockScreenCustomizer {
         try {
             const file = Gio.File.new_for_uri(uri);
             return file.query_exists(null) ? file : null;
-        } catch {
-            return null;
-        }
-    }
-
-    _fallbackWallpaperFile() {
-        try {
-            const uri = this._screensaverSettings.get_string('picture-uri');
-            return uri ? Gio.File.new_for_uri(uri) : null;
         } catch {
             return null;
         }
@@ -213,7 +200,6 @@ export class LockScreenCustomizer {
             pivot_point: CENTER_PIVOT,
             effect: createLockBlurEffect(),
         });
-        bg[OUR_BG_MARKER] = true;
 
         // Background image. St supports background-image: url(...) via librsvg/pixbuf.
         // GFile.get_path() handles both file:// and local paths.
@@ -245,19 +231,17 @@ export class LockScreenCustomizer {
         this._applyBackgroundEffectsTo(dialog);
     }
 
+    // The reading or a weather setting changed.
+    _syncWeather() {
+        for (const dialog of this._liveDialogs) {
+            this._applyBackgroundEffectsTo(dialog);
+            dialog._lssAtmosphere?.sync();
+        }
+    }
+
     _onPromptFocus(dialog, focus) {
-        const progress = focus?.progress ?? 0;
-        dialog._lssAtmosphere?.setPromptProgress(progress);
         dialog._lssPromptFocus = focus;
 
-        if (dialog._backgroundGroup && focus) {
-            const z = focus.scale ?? 1.0;
-            for (const widget of dialog._backgroundGroup) {
-                const effect = widget.get_effect('blur');
-                if (effect && 'zoom' in effect)
-                    effect.zoom = z;
-            }
-        }
         this._applyBackgroundEffectsTo(dialog);
     }
 
@@ -268,49 +252,37 @@ export class LockScreenCustomizer {
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
         const radius = this._settings.get_int('wallpaper-blur-radius');
         const dimPct = this._settings.get_int('wallpaper-dim-percent');
-        const weatherActive = this._settings.get_boolean('weather-enabled')
-            || this._settings.get_boolean('weather-atmosphere');
-        // Weather grading adjusts the user's own blur and dim only while
-        // weather features are enabled so stale cached data never darkens
-        // a weather-off lock screen.
-        const grade = (weatherActive && this._settings.get_boolean('weather-grading'))
-            ? conditionGrade(this._lastPayload, dialog._lssAtmosphere?.getSkies())
-            : {dimDelta: 0, radiusMul: 1, tint: [0, 0, 0]};
         const focus = dialog._lssPromptFocus ?? {blurDelta: 0, dimDelta: 0};
-        const effDim = Math.min(90, Math.max(0, dimPct + grade.dimDelta + (focus.dimDelta ?? 0)));
-        const baseRadius = Math.max(0, radius * grade.radiusMul);
-        const effRadius = baseRadius > 0
-            ? Math.min(96, baseRadius + (focus.blurDelta ?? 0))
-            : Math.min(96, focus.blurDelta ?? 0);
-        const [tr, tg, tb] = grade.tint;
+        const prompt = focus.progress ?? 0;
+        // With prepared photos, wallpapers are sharp until the password prompt
+        // opens, and at the default dim they show their own light. The user's
+        // setting still darkens them.
+        const weather = dialog._lssAtmosphere?.prepared ?? false;
+        const baseDim = weather
+            ? Math.min(90, Math.max(0, 100 - 100 * (100 - dimPct) / 65))
+            : dimPct;
+        const dim = Math.min(90, baseDim + focus.dimDelta);
+        const radiusPx = Math.min(96, radius + focus.blurDelta) * themeContext.scale_factor * (weather ? prompt : 1);
 
         for (const widget of dialog._backgroundGroup) {
             const effect = widget.get_effect('blur');
-            if (effect) {
-                effect.set({
-                    // Keep blur effect's brightness near full — we use a
-                    // separate dim overlay so it composes cleanly with custom
-                    // backgrounds.
-                    brightness: 1.0,
-                    radius: effRadius * themeContext.scale_factor,
-                });
-            }
+            if (!effect)
+                continue;
+
+            // Keep the tinted wallpaper source static. Changing a child style
+            // during focus would dirty every level of the cached blur pyramid.
+            // Apply the extra shading once, in the final sampling pass.
             if (widget._lssDim) {
-                const alpha = Math.min(1, Math.max(0, effDim / 100));
-                widget._lssDim.set_style(
-                    `background-color: rgba(${tr}, ${tg}, ${tb}, ${alpha.toFixed(3)});`
-                );
-            } else if (widget[OUR_BG_MARKER] !== true) {
-                // Upstream-built background. We can't add a dim overlay safely
-                // (the BackgroundManager owns its children), so fall back to
-                // dimming via the BlurEffect brightness.
-                if (effect) {
-                    effect.set({
-                        brightness: 1.0 - (effDim / 100),
-                    });
-                }
+                const style = `background-color: rgba(0, 0, 0, ${baseDim / 100});`;
+                if (widget._lssDim.style !== style)
+                    widget._lssDim.set_style(style);
             }
+            effect.brightness = (100 - dim) / (widget._lssDim ? 100 - baseDim : 100);
+            effect.radius = radiusPx;
+            if ('zoom' in effect)
+                effect.zoom = focus.scale ?? 1;
         }
+        dialog._lssAtmosphere?.setView({prompt, brightness: (100 - dim) / 100, zoom: focus.scale ?? 1});
     }
 
     _wallpaperUriFor(monitorIndex) {
@@ -402,22 +374,6 @@ export class LockScreenCustomizer {
         button.connect('clicked', () => {
             dialog._showPrompt?.();
         });
-        button.connect('notify::hover', () => {
-            const animOn = St.Settings.get().enable_animations !== false;
-            const target = button.hover ? 1.07 : 1.0;
-            button.remove_all_transitions();
-            if (!animOn) {
-                button.set_scale(target, target);
-                return;
-            }
-            button.ease({
-                scale_x: target,
-                scale_y: target,
-                duration: 160,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
-        });
-
         themeContext.connectObject('notify::scale-factor', updateFace, wrap);
         if (user) {
             user.connectObject(
@@ -434,7 +390,7 @@ export class LockScreenCustomizer {
     _syncAvatarBadge(dialog) {
         if (!dialog?._lssAvatarWrap)
             return;
-        const showAvatar = getBooleanSafe(this._settings, 'lock-screen-avatar', true);
+        const showAvatar = getBooleanSafe(this._settings, 'lock-screen-avatar', false);
         dialog._lssAvatarWrap.visible = showAvatar;
         if (dialog._clock?._hint) {
             if (showAvatar)
@@ -475,43 +431,49 @@ export class LockScreenCustomizer {
         clockBox.insert_child_at_index(ourClock, 0);
         clockBox.insert_child_at_index(ourWeather, 1);
         clockBox.insert_child_at_index(avatarWrap, 2);
+        ourClock.bindPortraitSpacing(avatarWrap, 4);
 
+        dialog._lssBrand = addBrandMark(dialog, this._settings.get_string('lock-screen-logo'));
         dialog._lssClock = ourClock;
         dialog._lssWeather = ourWeather;
         dialog._lssAvatarWrap = avatarWrap;
         dialog._lssAvatarButton = avatarButton;
         dialog._lssAvatarFace = avatarFace;
 
-        const atmosphere = new AtmosphereGroup({
+        const atmosphere = new Atmosphere({
             settings: this._settings,
             service: this._weatherService,
+            payload: () => this._lastPayload,
             monitors: Main.layoutManager.monitors,
-            primaryIndex: Main.layoutManager.primaryIndex,
+            backdrops: () => dialog._backgroundGroup.get_children(),
             clockBoxFor: () => {
-                try {
-                    const [x, y] = clockBox.get_transformed_position();
-                    const [w, h] = clockBox.get_transformed_size();
-                    return w > 40 && h > 20 ? {x, y, width: w, height: h} : null;
-                } catch {
-                    return null;
-                }
+                const [x, y] = ourClock.get_transformed_position();
+                const [width, height] = ourClock.get_transformed_size();
+                return width > 40 && height > 20 ? {x, y, width, height} : null;
             },
             fileForMonitor: i => this._wallpaperFileFor(i),
-            fallbackFile: this._fallbackWallpaperFile(),
-            onGradeDirty: () => this._applyBackgroundEffectsTo(dialog),
+            noise: Gio.File.new_for_path(`${this._extensionPath}/noise.png`),
         });
-        dialog.insert_child_above(atmosphere, dialog._backgroundGroup);
         dialog._lssAtmosphere = atmosphere;
+        this._applyBackgroundEffectsTo(dialog);
+        atmosphere.sync();
         clockBox.connectObject('notify::allocation', () => {
-            atmosphere.syncClockBox();
-            if ((dialog._adjustment?.value ?? 0) <= 0.001)
+            // GNOME places the top edge of the digital clock at one third
+            // of the screen. Position the analog group independently
+            // so the authentication stack keeps its native allocation.
+            const mon = Main.layoutManager.primaryMonitor;
+            clockBox.translation_y = ourClock.analog && mon
+                ? Math.round(clusterTop(mon.height, clockBox.height) - dialog._stack.y)
+                : 0;
+            if ((dialog._adjustment?.value ?? 0) <= 0.001) {
                 dialog._lssHeroMetrics = null;
-        }, atmosphere);
+                atmosphere.sync();
+            }
+        }, ourClock);
         Main.layoutManager.connectObject('monitors-changed', () => {
-            atmosphere.rebuild(Main.layoutManager.monitors,
-                Main.layoutManager.primaryIndex);
+            atmosphere.rebuild({monitors: Main.layoutManager.monitors});
             dialog._lssHeroMetrics = null;
-        }, atmosphere);
+        }, ourClock);
 
         clockBox.add_style_class_name('lss-cluster');
 
@@ -519,6 +481,8 @@ export class LockScreenCustomizer {
         this._transitions?.decorateDialog(dialog);
 
         const destroyId = dialog.connect('destroy', () => {
+            dialog._lssAtmosphere?.destroy({backdrops: false});
+            dialog._lssAtmosphere = null;
             this._liveDialogs.delete(dialog);
             if (this._liveDialogs.size === 0)
                 this._weatherService?.setActive(false);
@@ -534,6 +498,10 @@ export class LockScreenCustomizer {
             }
             this._transitions?.teardownDialog(dialog);
             dialog._lssPromptFocus = null;
+            if (dialog._clock)
+                dialog._clock.translation_y = 0;
+            dialog._lssBrand?.destroy();
+            dialog._lssBrand = null;
             dialog._lssClock?.destroy();
             dialog._lssWeather?.destroy();
             dialog._lssAvatarWrap?.destroy();
@@ -570,11 +538,17 @@ export class LockScreenCustomizer {
             for (const dialog of this._liveDialogs) {
                 try {
                     dialog._updateBackgrounds?.();
-                    dialog._lssAtmosphere?.setFallbackFile(this._fallbackWallpaperFile());
                     dialog._lssAtmosphere?.rebuild();
                 } catch (e) {
                     console.warn(`[lock-screen-suite] live bg refresh failed: ${e}`);
                 }
+            }
+            return;
+        }
+        if (key === 'lock-screen-logo') {
+            for (const dialog of this._liveDialogs) {
+                dialog._lssBrand?.destroy();
+                dialog._lssBrand = addBrandMark(dialog, this._settings.get_string(key));
             }
             return;
         }
@@ -588,14 +562,14 @@ export class LockScreenCustomizer {
                 this._transitions?.syncNotifications(dialog);
             return;
         }
+        if (key === 'prompt-backdrop-focus') {
+            for (const dialog of this._liveDialogs)
+                this._transitions?._setTransitionProgress(dialog, dialog._adjustment.value);
+            return;
+        }
         if (key === 'wallpaper-blur-radius'
             || key === 'wallpaper-dim-percent'
-            || key === 'weather-grading'
-            || key === 'weather-enabled'
-            || key === 'weather-atmosphere'
-            || key === 'prompt-backdrop-focus') {
-            for (const dialog of this._liveDialogs)
-                this._applyBackgroundEffectsTo(dialog);
-        }
+            || key.startsWith('weather-'))
+            this._syncWeather();
     }
 }

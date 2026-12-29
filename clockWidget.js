@@ -1,18 +1,18 @@
-// Custom lock-screen clock. Renders HH:MM:SS (or HH:MM) + date label, with
-// per-setting font size / weight / colour / letter-spacing. Updates every
-// second when seconds are enabled, otherwise every 30 s.
-
+// Native analog dials or the legacy digital label, with a shared date.
 import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {dialSpacing} from './dialMath.js';
+import {AnalogClock} from './analogClock.js';
 import {screenOn, watchScreen} from './screen.js';
 
 export const LockClockWidget = GObject.registerClass(
 class LockClockWidget extends St.BoxLayout {
-    _init(settings) {
+    _init(settings, weatherAvailable = false) {
         super._init({
             orientation: Clutter.Orientation.VERTICAL,
             style_class: 'lss-clock',
@@ -40,23 +40,34 @@ class LockClockWidget extends St.BoxLayout {
 
         this.add_child(this._time);
         this.add_child(this._date);
+        this._dial = new AnalogClock(settings, weatherAvailable);
+        this.add_child(this._dial);
+        this.connect('notify::opacity', () => this._dial.sync());
+        this._dial.connect('notify::width', () => this._applyStyles());
 
         this._settingsHandlers = [
             this._settings.connect('changed::clock-enabled', () => this._onEnabledChanged()),
             this._settings.connect('changed::clock-24h', () => this._refresh()),
-            this._settings.connect('changed::clock-show-seconds', () => this._refresh()),
-            this._settings.connect('changed::clock-show-date', () => this._applyStyles()),
-            this._settings.connect('changed::clock-font-size', () => this._applyStyles()),
             this._settings.connect('changed::clock-font-weight', () => this._applyStyles()),
             this._settings.connect('changed::clock-color', () => this._applyStyles()),
             this._settings.connect('changed::clock-date-format', () => this._refresh()),
             this._settings.connect('changed::clock-letter-spacing', () => this._applyStyles()),
         ];
 
+        for (const key of ['clock-face', 'crystal-show-numbers', 'orbit-show-numbers',
+            'weather-latitude', 'weather-longitude', 'weather-enabled', 'weather-font-size',
+            'weather-icon-size', 'clock-show-date', 'clock-show-seconds', 'clock-font-size',
+            'lock-screen-avatar']) {
+            this._settingsHandlers.push(settings.connect('changed::' + key, () => {
+                this._dial.configure();
+                this._onEnabledChanged();
+            }));
+        }
         this._timeoutId = 0;
         this._onEnabledChanged();
 
         this._unwatchScreen = watchScreen(() => {
+            this._dial.sync();
             if (screenOn())
                 this._refresh();
         });
@@ -79,11 +90,42 @@ class LockClockWidget extends St.BoxLayout {
         }
         this._applyStyles();
         this._refresh();
-        if (!this._timeoutId)
-            this._scheduleNextTick();
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._scheduleNextTick();
+    }
+
+    get analog() {
+        return this._dial.visible && this.visible;
+    }
+
+    // The gap from the weather row to the photo, less the container's own
+    // spacing and padding.
+    bindPortraitSpacing(actor, inset, below = false) {
+        const theme = St.ThemeContext.get_for_stage(global.stage);
+        const sync = () => {
+            const h = (Main.layoutManager.primaryMonitor?.height ?? 800) / theme.scaleFactor;
+            const gap = this.analog ? dialSpacing(h).portraitGap : 34;
+            actor.set_style(`margin-${below ? 'bottom' : 'top'}: ${gap - inset}px;`);
+        };
+        this._dial.connectObject('notify::visible', sync, actor);
+        this.connectObject('notify::visible', sync, actor);
+        Main.layoutManager.connectObject('monitors-changed', sync, actor);
+        theme.connectObject('notify::scale-factor', sync, actor);
+        sync();
     }
 
     _applyStyles() {
+        this._time.visible = !this._dial.visible;
+        if (this._dial.visible) {
+            const d = this._dial.diameter;
+            const px = Math.min(36, Math.max(16, Math.round(d * .082)));
+            this._date.set_style(`font-size: ${px}px; font-weight: 400; ` +
+                `margin-bottom: ${this._dial.spacing.dateGap}px; color: rgba(250,253,255,.93);` +
+                'text-shadow: 0 2px 8px rgba(0,0,0,.45);');
+            this._date.visible = this._settings.get_boolean('clock-show-date');
+            return;
+        }
         const size = this._settings.get_int('clock-font-size');
         const weight = this._settings.get_string('clock-font-weight');
         const color = this._settings.get_string('clock-color');
@@ -134,7 +176,14 @@ class LockClockWidget extends St.BoxLayout {
         if (!use24)
             timeStr += hours24 >= 12 ? ' PM' : ' AM';
 
-        this._time.text = timeStr;
+        if (this._dial.visible) {
+            this._dial.update(now);
+            const spoken = pad(hours24) + ':' + pad(minutes);
+            if (this._dial.accessible_name !== spoken)
+                this._dial.accessible_name = spoken;
+        } else {
+            this._time.text = timeStr;
+        }
 
         if (this._settings.get_boolean('clock-show-date')) {
             const fmt = this._settings.get_string('clock-date-format') || '%A, %B %-d';

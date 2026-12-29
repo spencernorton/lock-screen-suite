@@ -13,13 +13,15 @@ Depends:
  ${misc:Depends},
  gnome-shell (>= 48~),
  gnome-shell (<< 51~),
+ gir1.2-rsvg-2.0,
  gir1.2-soup-3.0
 Recommends: norvi-archive-keyring
 Description: GNOME Shell extension: per-monitor lock screen, clock and weather
  Gives the GNOME Shell lock screen a wallpaper per monitor with blur and dim,
- its own clock layout, and the current weather with an animated icon. The
- weather comes from Open-Meteo for a place you choose in the preferences; the
- extension never looks your location up by itself.
+ glass or digital clocks, unlock animations, and the current weather: one line
+ under the clock, and rain, snow or fog in front of the wallpaper. The weather
+ comes from Open-Meteo for a place you choose in the preferences; the extension
+ never looks your location up by itself.
  .
  After installing, log out and back in once, then enable it with
  `gnome-extensions enable lock-screen-suite@spencercnorton.github.io`.

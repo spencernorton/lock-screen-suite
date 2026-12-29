@@ -17,7 +17,9 @@ export SOURCE_DATE_EPOCH="$stamp"
 mkdir -p "$out"
 
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
-cp "$root"/*.js "$root/metadata.json" "$root/stylesheet.css" "$stage/"
+cp "$root"/*.js "$root/metadata.json" "$root/stylesheet.css" "$root/noise.png" \
+    "$root/LICENSE" "$root/NOTICE" "$stage/"
+cp -r "$root/scene" "$stage/"
 mkdir -p "$stage/schemas"
 cp "$root"/schemas/*.gschema.xml "$stage/schemas/"
 glib-compile-schemas "$stage/schemas"

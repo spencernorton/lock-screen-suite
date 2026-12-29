@@ -18,19 +18,14 @@ class LicensingTests(unittest.TestCase):
     def test_notice_records_code_and_artwork_provenance(self) -> None:
         notice = NOTICE.read_text()
         self.assertIn("Original work", notice)
-        self.assertIn("The eight weather glyphs", notice)
         self.assertIn("GPL-3.0-or-later", notice)
-        for name in (
-            "bolt",
-            "cloud",
-            "cloud-dark",
-            "fog",
-            "moon",
-            "raindrop",
-            "snowflake",
-            "sun",
-        ):
-            self.assertIn(name, notice)
+        self.assertIn("make-pictures.py", notice)
+        self.assertIn("Copyright (c) 2014 David Hoskins.", notice)
+
+    def test_every_shipped_picture_is_accounted_for(self) -> None:
+        notice = NOTICE.read_text()
+        for picture in [*ROOT.glob("*.png"), *ROOT.glob("scene/*.png"), *ROOT.rglob("*.svg")]:
+            self.assertIn(str(picture.relative_to(ROOT)), notice)
 
 
 if __name__ == "__main__":

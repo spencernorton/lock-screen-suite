@@ -4,10 +4,26 @@ All notable changes to Lock Screen Suite are documented here.
 
 ## Unreleased
 
+## 3.0.0 — 2026-12-29
+
+The lock screen looks different after this update: a glass clock, a new unlock animation and no profile picture under the clock. Each can be changed back in the settings. A digital clock with a time format, weight, colour or letter spacing of your own stays; otherwise choose Digital in the Clock tab.
+
+- Add two analogue clock faces, Crystal and Orbit, with optional quarter-hour numbers and a sweeping second hand. The highlight on Crystal follows the daylight. Crystal is the new default; Digital keeps its 12- and 24-hour time, font and colours.
+- Add six unlock animations that bring the desktop in, among them Perspective Dive, the new default, and Perspective Glide. They also play when you sign in, if the session opens on the desktop as on Ubuntu; a key, a click or a tap finishes them early there. Reduced motion is respected. "Smooth Reveal" is now called "Optical Focus".
+- Play the chosen animation when you unlock with your password. GNOME's own slide was shown instead until now.
+- Draw rain, snow and fog across the whole wallpaper on every monitor. This replaces the particles in a box around the clock. Rain comes in gusts, snow in flurries, and your blur and dim settings stay as they are.
+- Let a photo that has been prepared for it take the weather into its landscape: the same view at dawn, day, dusk and night, under cloud, in rain and under snow, with rain behind the nearer trees, drifting clouds, lightning and stars. With prepared photos on the computer, wallpapers stay sharp until the password prompt opens, and a wallpaper that has not been prepared shows no weather. The extension reads prepared photos and does not make them; `sceneLibrary.js` describes the format.
+- Remove the stars, moon, clouds and colour tint that were placed in the detected sky of any wallpaper. Clouds, stars, lightning and the change of light now need a prepared photo.
+- Keep the weather line under a glass clock small and short. Today's high and low show with the digital clock only.
+- Show a profile chooser when Enter or a click leaves the clock and other people can sign in. With one profile the password opens at once, and typing always goes to your own password. Where the sign-in screen may not list users, there is no chooser.
+- Hide the profile picture on the clock screen by default. "Show profile picture on lock screen" brings it back.
+- Add an optional logo on the lock screen from an SVG file of your own (`lock-screen-logo`).
+- Shorten the way to the password and back, and keep the portrait, date and password field clear of each other.
+- Ignore an expired forecast, and one that belongs to another place or unit, and look again after the computer has slept.
+- Keep a fault in the weather away from the rest of the lock screen.
+- Release wallpaper textures when the last of blur, dimming and zoom returns to neutral. Retry a failed render once and continue with GNOME's own blur if it fails again.
+- Keep the shaders and weather tables as plain files in `scene/`, so another program can draw the same picture.
 - The package recommends `norvi-archive-keyring`, names NorviTech as its maintainer and links the repository under its current address.
-- Release wallpaper textures when the last of blur, dimming and zoom returns
-  to neutral, regardless of animation order. Retry a failed render once and
-  continue with Shell blur if the custom renderer still fails.
 
 ## 2.5.0 — 2026-12-06
 

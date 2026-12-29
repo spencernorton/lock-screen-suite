@@ -7,11 +7,41 @@ Original work, not a fork.
 
 Artwork
 -------
-The eight weather glyphs in icons/weather/ (bolt, cloud, cloud-dark, fog, moon,
-raindrop, snowflake, sun) were drawn for this project and are licensed
-GPL-3.0-or-later with the rest of the repository. Each is a few lines of
-absolute-integer SVG using <line>, <circle> and short path commands; no
-third-party artwork was used as a source.
+noise.png and scene/plain.png are computed by scripts/make-pictures.py from
+plain arithmetic, with no other source. The clock faces are drawn by the code in
+dialArt.js. The pictures in docs/demos/ show this extension over a wallpaper
+computed by docs/demos/wallpaper.py. The weather icons beside the temperature come from the icon theme of
+the desktop and are not part of this project. No third-party artwork is
+included.
+
+Shader code
+-----------
+The two functions h1 and h4 in scene/weather.glsl are "Hash without Sine" by
+David Hoskins (https://www.shadertoy.com/view/4djSRW), under this licence:
+
+Copyright (c) 2014 David Hoskins.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The dithering uses the interleaved gradient noise formula published by Jorge
+Jimenez in "Next Generation Post Processing in Call of Duty: Advanced Warfare"
+(SIGGRAPH 2014).
 
 Weather data
 ------------
@@ -21,5 +51,5 @@ extension credits it in its preferences.
 
 Licence
 -------
-All files are licensed GPL-3.0-or-later. The full licence text is in LICENSE.
-Copyright 2026 Spencer Norton.
+Everything else is licensed GPL-3.0-or-later. The full licence text is in
+LICENSE. Copyright 2026 Spencer Norton.

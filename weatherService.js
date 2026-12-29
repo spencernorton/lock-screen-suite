@@ -11,6 +11,8 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup?version=3.0';
 
+import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
+
 const USER_AGENT = 'gnome-lock-screen-suite/1';
 const SHARED_WEATHER_CACHE = GLib.build_filenamev([
     GLib.get_user_cache_dir(),
@@ -28,9 +30,15 @@ export class WeatherService {
         this._subscribers = new Set();
         this._timeoutId = 0;
         this._inFlight = null;
+        this._expiryId = 0;
+        this._login = null;
+        this._sleepId = 0;
 
         this._settingsHandlers = [
-            this._settings.connect('changed::weather-enabled', () => this._reschedule()),
+            this._settings.connect('changed::weather-enabled', () => {
+                this._reschedule();
+                this._refreshSoon();
+            }),
             this._settings.connect('changed::weather-refresh-minutes', () => this._reschedule()),
             this._settings.connect('changed::weather-latitude', () => this._refreshSoon()),
             this._settings.connect('changed::weather-longitude', () => this._refreshSoon()),
@@ -44,9 +52,20 @@ export class WeatherService {
             return;
         this._active = next;
         if (next) {
+            // The timers stand still while the computer sleeps, and a forecast grows old.
+            this._login = getLoginManager();
+            this._sleepId = this._login.connect('prepare-for-sleep', (_login, sleeping) => {
+                if (!sleeping) {
+                    this._reschedule();
+                    this._refreshSoon();
+                }
+            });
+            this._emit(this._settings.get_boolean('weather-enabled') ? this.getCachedPayload() : null);
             this._reschedule();
             this.requestRefresh({ifStale: true});
         } else {
+            this._forgetSleep();
+            this._cancelExpiry();
             if (this._timeoutId) {
                 GLib.source_remove(this._timeoutId);
                 this._timeoutId = 0;
@@ -64,8 +83,17 @@ export class WeatherService {
         return this._session;
     }
 
+    _forgetSleep() {
+        if (this._sleepId)
+            this._login.disconnect(this._sleepId);
+        this._sleepId = 0;
+        this._login = null;
+    }
+
     destroy() {
         this._active = false;
+        this._forgetSleep();
+        this._cancelExpiry();
         if (this._timeoutId) {
             GLib.source_remove(this._timeoutId);
             this._timeoutId = 0;
@@ -105,7 +133,9 @@ export class WeatherService {
                 return null;
             const snap = JSON.parse(new TextDecoder().decode(bytes));
             if (!snap || !Number.isFinite(snap.fetchedAt) ||
-                !Number.isFinite(snap.lat) || !Number.isFinite(snap.lon))
+                !Number.isFinite(snap.lat) || !Number.isFinite(snap.lon) ||
+                !Number.isFinite(snap.temperatureF) || !Number.isInteger(snap.weatherCode) ||
+                snap.weatherCode < 0 || snap.weatherCode > 99)
                 return null;
             const lat = this._settings.get_double('weather-latitude');
             const lon = this._settings.get_double('weather-longitude');
@@ -121,6 +151,7 @@ export class WeatherService {
             const mphToUnit = v => Number.isFinite(v) ? (metric ? v * 1.609344 : v) : undefined;
             return {
                 fetchedAt: Number(snap.fetchedAt),
+                expiresAt: snap.fetchedAt + periodSec,
                 place: `${lat.toFixed(4)},${lon.toFixed(4)},${units}`,
                 tempUnit: metric ? '°C' : '°F',
                 windUnit: metric ? 'kmh' : 'mph',
@@ -146,11 +177,40 @@ export class WeatherService {
         if (shared)
             return shared;
         const raw = this._settings.get_string('weather-last-payload');
-        if (!raw) return null;
-        try { return JSON.parse(raw); } catch { return null; }
+        if (!raw || !this.hasPlace())
+            return null;
+        try {
+            const data = JSON.parse(raw);
+            const age = Math.floor(Date.now() / 1000) - data.fetchedAt;
+            const unit = this._settings.get_string('weather-units') === 'metric' ? '°C' : '°F';
+            if (data.place !== this._placeKey() || data.tempUnit !== unit ||
+                !Number.isInteger(data.fetchedAt) || age < 0 || age > 7200 ||
+                !Number.isFinite(data.temperature) || !Number.isInteger(data.weatherCode) ||
+                data.weatherCode < 0 || data.weatherCode > 99)
+                return null;
+            return {...data, expiresAt: data.fetchedAt + 7200};
+        } catch {
+            return null;
+        }
+    }
+
+    _cancelExpiry() {
+        if (this._expiryId)
+            GLib.source_remove(this._expiryId);
+        this._expiryId = 0;
     }
 
     _emit(payload) {
+        this._cancelExpiry();
+        if (this._active && payload) {
+            const expires = payload.expiresAt ?? payload.fetchedAt + 7200;
+            const delay = Math.max(1, expires + 1 - Math.floor(Date.now() / 1000));
+            this._expiryId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, delay, () => {
+                this._expiryId = 0;
+                this._emit(this._settings.get_boolean('weather-enabled') ? this.getCachedPayload() : null);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         for (const cb of [...this._subscribers]) {
             try { cb(payload); } catch (e) {
                 console.warn(`[lock-screen-suite] subscriber threw: ${e}`);
@@ -205,6 +265,8 @@ export class WeatherService {
             GLib.source_remove(this._soonId);
         this._soonId = GLib.timeout_add(GLib.PRIORITY_LOW, 500, () => {
             this._soonId = 0;
+            // Clear an obsolete location or unit before an offline refresh.
+            this._emit(this._settings.get_boolean('weather-enabled') ? this.getCachedPayload() : null);
             this.requestRefresh({ifStale: true});
             return GLib.SOURCE_REMOVE;
         });
@@ -216,7 +278,7 @@ export class WeatherService {
      * another desktop weather provider already refreshed within the interval.
      */
     requestRefresh({ifStale = false} = {}) {
-        if (!this._settings.get_boolean('weather-enabled'))
+        if (!this._active || !this._settings.get_boolean('weather-enabled'))
             return;
         const shared = this._readSharedWeatherCache();
         if (shared) {
@@ -238,6 +300,10 @@ export class WeatherService {
     async _runFetchLoop() {
         do {
             this._dirty = false;
+            // The previous request may have outlived the dialog or the
+            // weather preference. Do not start queued network work then.
+            if (!this._active || !this._settings.get_boolean('weather-enabled'))
+                return;
             const lat = this._settings.get_double('weather-latitude');
             const lon = this._settings.get_double('weather-longitude');
             // No location chosen yet: nothing to fetch. The widget asks for one,
@@ -360,6 +426,13 @@ export class WeatherService {
             tempMin: json.daily?.temperature_2m_min?.[0],
         };
 
+        // Do not let a delayed response replace another place's reading.
+        // A later refresh will retry using the current preferences.
+        if (!this._active || !this._settings.get_boolean('weather-enabled') ||
+            !this.hasPlace() || payload.place !== this._placeKey() ||
+            !Number.isFinite(payload.temperature) || !Number.isInteger(payload.weatherCode) ||
+            payload.weatherCode < 0 || payload.weatherCode > 99)
+            return;
         this._settings.set_string('weather-last-payload', JSON.stringify(payload));
         this._settings.set_int64('weather-last-fetch', payload.fetchedAt);
         // Count the next periodic refresh from this fetch, so a fetch for a new

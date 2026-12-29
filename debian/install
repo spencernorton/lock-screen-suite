@@ -1,2 +1,2 @@
-*.js metadata.json stylesheet.css usr/share/gnome-shell/extensions/lock-screen-suite@spencercnorton.github.io
+*.js metadata.json stylesheet.css noise.png scene usr/share/gnome-shell/extensions/lock-screen-suite@spencercnorton.github.io
 schemas/org.gnome.shell.extensions.lock-screen-suite.gschema.xml usr/share/glib-2.0/schemas

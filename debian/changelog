@@ -1,3 +1,19 @@
+gnome-shell-extension-lock-screen-suite (3.0.0) resolute; urgency=medium
+
+  * Add the Crystal and Orbit clock faces. Crystal is the new default; a
+    digital clock with its own time format, weight, colour or spacing stays.
+  * Add six unlock and sign-in animations. Perspective Dive is the new default.
+    The chosen animation now plays when unlocking with a password.
+  * Draw rain, snow and fog across the wallpaper on every monitor, and take the
+    weather into the landscape of photos that have been prepared for it. Stars,
+    moon and clouds are no longer placed in other wallpapers.
+  * Show a profile chooser when other people can sign in, and hide the profile
+    picture on the clock screen by default.
+  * Ignore expired forecasts and those of another place or unit.
+  * Recommend norvi-archive-keyring and name NorviTech as the maintainer.
+
+ -- NorviTech <apt@globalentry.systems>  Tue, 29 Dec 2026 18:00:00 +0000
+
 gnome-shell-extension-lock-screen-suite (2.5.0) resolute; urgency=medium
 
   * Add a resting lock-screen profile picture badge with shared-element hero

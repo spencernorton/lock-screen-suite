@@ -1,7 +1,7 @@
 {
     "uuid": "lock-screen-suite@spencercnorton.github.io",
     "name": "Lock Screen Suite",
-    "description": "Per-monitor lock-screen wallpapers (dim + blur), custom clock layout, and an immersive full-screen weather atmosphere placed against sky detected in the wallpaper.",
+    "description": "A wallpaper per monitor with blur and dim, glass or digital clocks, unlock animations, and the weather outside in front of your wallpaper.",
     "shell-version": [
         "48",
         "49",
@@ -14,6 +14,6 @@
     "url": "https://github.com/spencernorton/lock-screen-suite",
     "settings-schema": "org.gnome.shell.extensions.lock-screen-suite",
     "gettext-domain": "lock-screen-suite",
-    "version": 10,
-    "version-name": "2.5.0"
+    "version": 11,
+    "version-name": "3.0.0"
 }
