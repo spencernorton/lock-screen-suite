@@ -13,6 +13,7 @@ lock-screen-suite-login.socket, whose service checks and keeps them:
 
 They are cut to what can be seen of them, and go without the metadata of their files.
 """
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import io
@@ -38,7 +39,7 @@ STYLES = {"centered", "scaled", "spanned", "stretched", "wallpaper", "zoom"}
 LOOKS = {"photo", "maps", "day", "cloudy", "dawn", "dusk", "night", "overcast", "overcast-night", "snow", "snow-night"}
 RENDERING = 1       # raise it when the same input gives other files
 MOST_PIXELS, LONGEST_SIDE = 40_000_000, 16384   # of one picture, as in receive
-MOST_TEXT = 16 << 10
+MOST_TEXT, MOST_PICTURE = 16 << 10, 64 << 20      # of one file
 
 
 @dataclass(frozen=True)
@@ -117,9 +118,10 @@ def wallpapers(screens):
 
 def read_json(path):
     try:
-        return json.loads(path.read_bytes())
-    except (OSError, ValueError):
+        document = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
         return {}
+    return document if isinstance(document, dict) else {}
 
 
 def prepared_looks(library, photos, photo, screen):
@@ -294,6 +296,8 @@ class Wallpapers:
             found = {f"{pack}/{file.name}": file.read_bytes() if file.name == "meta.json" else only_picture(file) for file in files}
             if not 0 < len(found[f"{pack}/meta.json"]) <= MOST_TEXT:
                 raise ValueError("their description is too long")
+            if max(map(len, found.values())) > MOST_PICTURE:
+                raise ValueError("a file is too large")
             return found
         except Exception as error:
             self.incomplete = True
@@ -342,10 +346,13 @@ def hand_over(files):
     with socket.socket(socket.AF_UNIX) as line:
         line.settimeout(60)
         line.connect(SOCKET)
-        line.sendall(as_json([[name, len(data)] for name, data in files.items()]) + b"\n")
-        for data in files.values():
-            line.sendall(data)
-        with line.makefile() as answers:
+        answer = ""
+        # What is refused can be refused before all of it is there.
+        with contextlib.suppress(ConnectionError):
+            line.sendall(as_json([[name, len(data)] for name, data in files.items()]) + b"\n")
+            for data in files.values():
+                line.sendall(data)
+        with contextlib.suppress(ConnectionError), line.makefile() as answers:
             answer = answers.readline().strip()
     if answer != "ok":
         raise Refused(answer or "no answer")
@@ -363,7 +370,7 @@ def main():
     try:
         now = Wallpapers(screens)
         made_of = now.made_of()
-    except (OSError, ValueError) as error:
+    except Exception as error:
         # Nothing older than what is on the screen stays readable.
         now = None
         print(f"publish-wallpaper: the login screen keeps its plain background: {error}", file=sys.stderr)

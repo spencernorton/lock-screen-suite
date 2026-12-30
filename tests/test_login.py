@@ -449,7 +449,7 @@ class PublishWallpaperTests(unittest.TestCase):
         self.assertEqual((1, None), (self.code, view["pack"]))
         self.assertIsNotNone(self.publish()["monitors"]["320x180+0+0"]["pack"])
         self.assertEqual(0, self.code)
-        for meta in ("", "{", json.dumps({**META, "kind": "other"}), None):
+        for meta in ("", "{", "null", "[]", "[" * 90000, json.dumps({**META, "kind": "other"}), None):
             (self.pack / "meta.json").unlink(missing_ok=True) if meta is None else (self.pack / "meta.json").write_text(meta)
             view = self.publish()["monitors"]["320x180+0+0"]
             self.assertEqual((0, None), (self.code, view["pack"]), meta)
@@ -464,6 +464,24 @@ class PublishWallpaperTests(unittest.TestCase):
             self.assertIsNone(self.publish())
         self.assertEqual((1, ["account", "made-of.json"]), (self.code, self.files()))
         self.assertIsNotNone(self.publish())
+
+    def test_a_refusal_before_the_end_counts_too(self) -> None:
+        self.publish()
+        noise = Image.effect_noise((1920, 1080), 90).convert("RGB")
+        noise.save(self.root / "noise.png")
+        self.show(self.root / "noise.png")
+        self.screens = [self.module.Monitor(0, 0, 1920, 1080)]
+        # More than the socket holds, so the sender is still writing when the answer comes.
+        with mock.patch.object(self.receive, "MOST_PICTURE", 1000):
+            self.assertIsNone(self.publish())
+        self.assertEqual((1, ["account", "made-of.json"]), (self.code, self.files()))
+        self.assertGreater((self.out / "scene" / self.publish()["monitors"]["1920x1080+0+0"]["picture"]).stat().st_size, 1 << 20)
+
+    def test_an_index_that_makes_no_sense_leaves_nothing_older(self) -> None:
+        self.publish()
+        (self.library / "index.json").write_text(json.dumps({"photos": {str(self.photo): "abc1"}}))
+        self.assertIsNone(self.publish())
+        self.assertEqual(["account", "made-of.json"], self.files())
 
     def test_one_part_can_fail_alone_and_is_tried_again(self) -> None:
         with mock.patch.object(self.module.Wallpapers, "scene", side_effect=OSError("gone"), __name__="scene"):
