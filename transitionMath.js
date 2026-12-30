@@ -1,7 +1,17 @@
-// Pure-JS choreography and timing math for lock-screen transitions.
+// Pure-JS choreography and timing math for lock-screen and sign-in transitions.
 // Kept free of gi:// imports so unit tests can exercise it directly under Node.
 
-export const UNLOCK_STYLES = Object.freeze(['reveal', 'fade', 'slide']);
+export const UNLOCK_STYLES = Object.freeze([
+    'dive',
+    'glide',
+    'unfold',
+    'horizon',
+    'bloom',
+    'cascade',
+    'reveal',
+    'fade',
+    'slide',
+]);
 
 export const SPEED_MULTIPLIERS = Object.freeze({
     snappy: 0.72,
@@ -10,16 +20,55 @@ export const SPEED_MULTIPLIERS = Object.freeze({
 });
 
 export const BASE_DURATIONS = Object.freeze({
-    promptOpen: 440,
-    promptClose: 340,
-    authSuccessBeat: 150,
+    promptOpen: 300,
+    promptClose: 240,
+    analogOpen: 470,
+    analogClose: 340,
+    authSuccessBeat: 100,
     spinnerDelay: 160,
     spinnerFade: 180,
-    unlockReveal: 420,
-    unlockFade: 320,
-    unlockSlide: 360,
-    lockIn: 340,
+    unlockDive: 880,
+    unlockGlide: 640,
+    unlockUnfold: 700,
+    unlockHorizon: 660,
+    unlockBloom: 620,
+    unlockCascade: 560,
+    unlockReveal: 460,
+    unlockFade: 340,
+    unlockSlide: 460,
+    lockIn: 320,
     bannerReleaseDelay: 180,
+});
+
+const STYLE_DURATION_KEYS = Object.freeze({
+    dive: 'unlockDive',
+    glide: 'unlockGlide',
+    unfold: 'unlockUnfold',
+    horizon: 'unlockHorizon',
+    bloom: 'unlockBloom',
+    cascade: 'unlockCascade',
+    reveal: 'unlockReveal',
+    fade: 'unlockFade',
+    slide: 'unlockSlide',
+});
+
+export const MASK_MODES = Object.freeze({
+    NONE: 0,
+    HORIZON: 1,
+    IRIS: 2,
+    CURTAIN: 3,
+});
+
+const DEFAULT_MONITOR_META = Object.freeze({
+    index: 0,
+    isPrimary: true,
+    side: 0,
+    distanceOrder: 0,
+    normLeft: 0,
+    normRight: 1,
+    primaryCenterNorm: 0.5,
+    monitorCount: 1,
+    aspect: 16 / 9,
 });
 
 export function clamp(value, min = 0, max = 1) {
@@ -35,34 +84,23 @@ export function smoothstep(edge0, edge1, x) {
     return t * t * (3 - 2 * t);
 }
 
-export function easeOutCubic(t) {
-    const c = 1 - clamp(t, 0, 1);
-    return 1 - c * c * c;
-}
-
-export function easeOutQuart(t) {
-    const c = 1 - clamp(t, 0, 1);
-    return 1 - c * c * c * c;
-}
-
-/**
- * Gentle spring-like deceleration that settles cleanly to 1.0 with a restrained
- * ~1–2% micro-overshoot when overshoot ~ 0.45. Guaranteed 0 at t=0 and 1 at t=1.
- */
-export function easeOutBackSubtle(t, overshoot = 0.45) {
-    const x = clamp(t, 0, 1);
-    if (x <= 0)
-        return 0;
-    if (x >= 1)
-        return 1;
-    const c1 = Math.max(0, Number.isFinite(overshoot) ? overshoot : 0);
-    const c3 = c1 + 1;
-    const u = x - 1;
-    return 1 + c3 * u * u * u + c1 * u * u;
+// Quintic easing gives zero velocity and zero acceleration at both endpoints,
+// keeping high-refresh (120 Hz+) motion completely free of start/stop kinks.
+export function quintic(start, end, t) {
+    if (end <= start)
+        return t >= end ? 1 : 0;
+    const x = clamp((t - start) / (end - start), 0, 1);
+    return x * x * x * (10 + x * (-15 + 6 * x));
 }
 
 export function resolveStyle(style) {
     return UNLOCK_STYLES.includes(style) ? style : 'reveal';
+}
+
+export function styleDuration(style) {
+    const resolved = resolveStyle(style);
+    const key = STYLE_DURATION_KEYS[resolved] ?? 'unlockReveal';
+    return BASE_DURATIONS[key];
 }
 
 export function speedMultiplier(speedKey) {
@@ -79,15 +117,301 @@ export function scaleDuration(baseMs, speedKey = 'smooth', animationsEnabled = t
 }
 
 /**
+ * Derive spatial layout metadata for every connected monitor so animations can
+ * cascade symmetrically outward from the primary display and sweep continuous
+ * optical effects seamlessly across physical monitor bezels.
+ */
+export function monitorLayoutMetrics(monitors, primaryIndex = 0) {
+    if (!Array.isArray(monitors) || monitors.length === 0)
+        return [DEFAULT_MONITOR_META];
+
+    const pIdx = primaryIndex >= 0 && primaryIndex < monitors.length ? primaryIndex : 0;
+    const primary = monitors[pIdx];
+    const primaryCx = primary.x + primary.width * 0.5;
+    const primaryCy = primary.y + primary.height * 0.5;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxDist = 0;
+    const dists = monitors.map(mon => {
+        minX = Math.min(minX, mon.x);
+        maxX = Math.max(maxX, mon.x + mon.width);
+        const cx = mon.x + mon.width * 0.5;
+        const cy = mon.y + mon.height * 0.5;
+        const d = Math.hypot(cx - primaryCx, cy - primaryCy);
+        if (d > maxDist)
+            maxDist = d;
+        return d;
+    });
+
+    const spanW = Math.max(1, maxX - minX);
+    const primaryCenterNorm = clamp((primaryCx - minX) / spanW, 0, 1);
+
+    return monitors.map((mon, idx) => {
+        const cx = mon.x + mon.width * 0.5;
+        const dx = cx - primaryCx;
+        const threshold = Math.max(1, primary.width * 0.25);
+        let side = 0;
+        if (dx < -threshold)
+            side = -1;
+        else if (dx > threshold)
+            side = 1;
+        return {
+            index: idx,
+            isPrimary: idx === pIdx,
+            side,
+            distanceOrder: maxDist > 0 ? clamp(dists[idx] / maxDist, 0, 1) : 0,
+            normLeft: clamp((mon.x - minX) / spanW, 0, 1),
+            normRight: clamp((mon.x + mon.width - minX) / spanW, 0, 1),
+            primaryCenterNorm,
+            monitorCount: monitors.length,
+            aspect: mon.width / Math.max(1, mon.height),
+        };
+    });
+}
+
+function localProgress(t, distanceOrder, maxDelay, monitorCount) {
+    if (monitorCount <= 1 || maxDelay <= 0)
+        return t;
+    const delay = maxDelay * clamp(distanceOrder, 0, 1);
+    const span = Math.max(0.1, 1 - maxDelay);
+    return clamp((t - delay) / span, 0, 1);
+}
+
+/**
+ * Compute GPU shader & backdrop parameters for a single monitor at global
+ * progress `t` in [0, 1]. Guaranteed properties across all 9 styles:
+ *   - At t = 0: every monitor is fully covered by its blurred backdrop with
+ *     zero exposed desktop pixels.
+ *   - At t = 1: every monitor settles to exact identity (scale=1, offset=0,
+ *     pitch=0, yaw=0, cornerRadius=0, planeOpacity=1, mask fully open,
+ *     sheen=0, edgeGlow=0) so teardown produces zero pop.
+ */
+export function monitorTransitionState(progress, style, monMeta = DEFAULT_MONITOR_META) {
+    const resolved = resolveStyle(style);
+    const t = clamp(progress, 0, 1);
+    const meta = monMeta ?? DEFAULT_MONITOR_META;
+    const isPrimary = meta.isPrimary !== false;
+    const side = Number.isFinite(meta.side) ? Math.sign(meta.side) : 0;
+    const dist = clamp(meta.distanceOrder ?? 0, 0, 1);
+    const count = Math.max(1, meta.monitorCount ?? 1);
+    const normLeft = clamp(meta.normLeft ?? 0, 0, 1);
+    const normRight = clamp(meta.normRight ?? 1, 0, 1);
+    const primaryCx = clamp(meta.primaryCenterNorm ?? 0.5, 0, 1);
+
+    // The password prompt leaving the primary display.
+    const deepPrompt = resolved === 'dive' || resolved === 'unfold';
+    const leave = quintic(0.03, 0.34, t);
+    const lift = Math.sin(Math.PI * quintic(0.02, 0.44, t)) * (deepPrompt ? 0.042 : 0.024);
+    const promptScale = resolved === 'fade' ? 1.0 : 1 + leave * (deepPrompt ? 0.85 : 0.34);
+    const promptOffset = resolved === 'slide'
+        ? -quintic(0.0, 0.42, t) * 0.55
+        : (resolved === 'fade' ? 0 : lift * 0.38 - leave * (deepPrompt ? 0.82 : 0.48));
+    const promptOpacity = Math.round(255 * (1 - quintic(0.04, 0.26, t)));
+
+    const base = {
+        style: resolved,
+        localT: t,
+        scale: 1.0,
+        offsetX: 0.0,
+        offsetY: 0.0,
+        pitchDeg: 0.0,
+        yawDeg: 0.0,
+        cornerRadius: 0.0,
+        planeOpacity: 1.0,
+        sheenStrength: 0.0,
+        sheenPos: 0.5,
+        maskMode: MASK_MODES.NONE,
+        maskParamA: 1.0,
+        maskParamB: 0.05,
+        maskEdgeGlow: 0.0,
+        backdropZoom: 1.0,
+        backdropOpacity: 1.0,
+        backdropOffsetY: 0.0,
+        normLeft,
+        normRight,
+        primaryCenterNorm: primaryCx,
+        promptScale,
+        promptOffset,
+        promptOpacity,
+    };
+
+    if (resolved === 'dive') {
+        const lt = localProgress(t, dist, 0.075, count);
+        const fall = quintic(0.0, 0.62, lt);
+        const travel = quintic(0.05, 0.96, lt);
+        const tilt = 1 - quintic(0.08, 0.88, lt);
+        const wing = 1 - quintic(0.06, 0.86, lt);
+        base.localT = lt;
+        base.scale = 1 - (isPrimary ? 0.66 : 0.60) * (1 - travel);
+        base.offsetY = (isPrimary ? 0.54 : 0.46) * (1 - fall);
+        base.offsetX = -side * 0.08 * (1 - travel);
+        base.pitchDeg = (isPrimary ? 52 : 44) * tilt;
+        base.yawDeg = side * 15 * wing;
+        base.cornerRadius = 0.032 * (1 - quintic(0.60, 0.98, lt));
+        base.planeOpacity = quintic(0.04, 0.30, lt);
+        base.sheenStrength = 0.82 * quintic(0.06, 0.34, lt) * (1 - quintic(0.56, 0.95, lt));
+        base.sheenPos = -0.2 + 1.45 * quintic(0.04, 0.92, lt);
+        base.backdropZoom = 1 + 0.09 * quintic(0.0, 0.72, lt);
+        return base;
+    }
+
+    if (resolved === 'glide') {
+        const lt = localProgress(t, dist, 0.065, count);
+        const fall = quintic(0.0, 0.68, lt);
+        const travel = quintic(0.03, 0.96, lt);
+        const tilt = 1 - quintic(0.05, 0.88, lt);
+        base.localT = lt;
+        base.scale = 1 - (isPrimary ? 0.44 : 0.40) * (1 - travel);
+        base.offsetY = (isPrimary ? 0.24 : 0.20) * (1 - fall);
+        base.offsetX = -side * 0.04 * (1 - travel);
+        base.pitchDeg = (isPrimary ? 24 : 20) * tilt;
+        base.yawDeg = side * 8 * tilt;
+        base.cornerRadius = 0.022 * (1 - quintic(0.64, 0.98, lt));
+        base.planeOpacity = quintic(0.03, 0.28, lt);
+        base.sheenStrength = 0.58 * quintic(0.05, 0.32, lt) * (1 - quintic(0.56, 0.94, lt));
+        base.sheenPos = -0.15 + 1.35 * quintic(0.03, 0.92, lt);
+        base.backdropZoom = 1 + 0.055 * quintic(0.0, 0.76, lt);
+        return base;
+    }
+
+    if (resolved === 'unfold') {
+        const lt = localProgress(t, dist, 0.08, count);
+        const travel = quintic(0.03, 0.96, lt);
+        const hinge = 1 - quintic(0.03, 0.92, lt);
+        base.localT = lt;
+        if (side !== 0) {
+            base.scale = 0.70 + 0.30 * travel;
+            base.offsetX = -side * 0.06 * (1 - travel);
+            base.offsetY = 0.02 * (1 - travel);
+            base.pitchDeg = 4 * hinge;
+            base.yawDeg = side * 30 * hinge;
+        } else {
+            base.scale = 0.82 + 0.18 * travel;
+            base.offsetY = 0.04 * (1 - travel);
+            base.pitchDeg = 8 * hinge;
+            base.yawDeg = (count === 1 ? 26 : 0) * hinge;
+        }
+        base.cornerRadius = 0.020 * (1 - quintic(0.66, 0.98, lt));
+        base.planeOpacity = quintic(0.03, 0.28, lt);
+        base.sheenStrength = 0.74 * quintic(0.06, 0.34, lt) * (1 - quintic(0.58, 0.95, lt));
+        base.sheenPos = side < 0 ? (1.15 - 1.35 * travel) : (-0.15 + 1.35 * travel);
+        base.backdropZoom = 1 + 0.05 * quintic(0.0, 0.78, lt);
+        return base;
+    }
+
+    if (resolved === 'horizon') {
+        const maxSpan = Math.max(primaryCx, 1 - primaryCx, 0.5);
+        const feather = count > 1 ? 0.055 : 0.11;
+        const sweep = quintic(0.01, 0.96, t);
+        const waveDist = -feather + (maxSpan + 2 * feather) * sweep;
+        const monCenter = (normLeft + normRight) * 0.5;
+        const arriveFrac = Math.abs(monCenter - primaryCx) / Math.max(maxSpan, 0.01);
+        const settleStart = arriveFrac * 0.42;
+        const settleT = quintic(settleStart, Math.min(1.0, settleStart + 0.54), t);
+        base.localT = settleT;
+        base.scale = 1.036 - 0.036 * settleT;
+        base.planeOpacity = t <= 0 ? 0.0 : 1.0;
+        base.maskMode = MASK_MODES.HORIZON;
+        base.maskParamA = waveDist;
+        base.maskParamB = feather;
+        base.maskEdgeGlow = 0.92 * quintic(0.02, 0.16, t) * (1 - quintic(0.84, 0.98, t));
+        base.backdropZoom = 1 + 0.045 * quintic(0.0, 0.92, t);
+        return base;
+    }
+
+    if (resolved === 'bloom') {
+        const lt = localProgress(t, dist, 0.08, count);
+        const feather = 0.15;
+        const metricAspect = Math.max(Number.isFinite(meta.aspect) ? meta.aspect : 16 / 9, 0.25);
+        const maxRadius = 0.5 * Math.hypot(1, 1 / metricAspect);
+        const open = quintic(0.01, 0.96, lt);
+        base.localT = lt;
+        base.scale = 0.935 + 0.065 * quintic(0.03, 0.95, lt);
+        base.planeOpacity = lt <= 0 ? 0.0 : 1.0;
+        base.maskMode = MASK_MODES.IRIS;
+        base.maskParamA = -feather + (maxRadius + 2 * feather) * open;
+        base.maskParamB = feather;
+        base.maskEdgeGlow = 0.80 * quintic(0.03, 0.22, lt) * (1 - quintic(0.74, 0.96, lt));
+        base.backdropZoom = 1 + 0.06 * quintic(0.0, 0.86, lt);
+        return base;
+    }
+
+    if (resolved === 'cascade') {
+        const lt = localProgress(t, dist, 0.085, count);
+        const travel = quintic(0.02, 0.96, lt);
+        base.localT = lt;
+        base.scale = 0.935 + 0.065 * travel;
+        base.offsetY = (isPrimary ? 0.105 : 0.125) * (1 - travel);
+        base.cornerRadius = 0.022 * (1 - quintic(0.60, 0.98, lt));
+        base.planeOpacity = quintic(0.02, 0.42, lt);
+        base.sheenStrength = 0.46 * quintic(0.05, 0.34, lt) * (1 - quintic(0.56, 0.94, lt));
+        base.sheenPos = 1.2 - 1.4 * travel;
+        base.backdropZoom = 1 + 0.045 * quintic(0.0, 0.86, lt);
+        return base;
+    }
+
+    if (resolved === 'slide') {
+        const lt = localProgress(t, dist, 0.06, count);
+        const liftCurve = quintic(0.0, 0.96, lt);
+        const feather = 0.008;
+        base.localT = lt;
+        base.scale = 0.986 + 0.014 * liftCurve;
+        base.planeOpacity = lt <= 0 ? 0.0 : 1.0;
+        base.maskMode = MASK_MODES.CURTAIN;
+        base.maskParamA = (1.0 + feather) - (1.0 + 2 * feather) * liftCurve;
+        base.maskParamB = feather;
+        base.maskEdgeGlow = 0.90 * (1 - quintic(0.84, 0.98, lt));
+        base.backdropOffsetY = -Math.max(0, liftCurve - feather);
+        return base;
+    }
+
+    if (resolved === 'fade') {
+        const dissolve = quintic(0.0, 0.98, t);
+        base.localT = t;
+        base.planeOpacity = dissolve;
+        base.backdropZoom = 1.0;
+        return base;
+    }
+
+    // Default / 'reveal' (Optical Focus)
+    const lt = localProgress(t, dist, 0.055, count);
+    const focus = quintic(0.0, 0.98, lt);
+    base.localT = lt;
+    base.scale = 1.044 - 0.044 * focus;
+    base.planeOpacity = quintic(0.0, 0.94, lt);
+    base.backdropZoom = 1 + 0.055 * focus;
+    return base;
+}
+
+// The primary display alone, for the password prompt and the tests.
+export function flightState(progress, style) {
+    const s = monitorTransitionState(progress, style, DEFAULT_MONITOR_META);
+    const t = clamp(progress, 0, 1);
+    return {
+        scale: s.scale,
+        offset: s.offsetY,
+        pitch: s.pitchDeg,
+        yaw: s.yawDeg,
+        opacity: Math.round(255 * s.planeOpacity),
+        promptScale: s.promptScale,
+        promptOffset: s.promptOffset,
+        promptOpacity: s.promptOpacity,
+        backdropZoom: s.backdropZoom,
+        haze: Math.round(215 * s.sheenStrength),
+        hazeScale: 1 + 1.4 * quintic(0.18, 0.88, t),
+        sideOpacity: Math.round(255 * (1 - quintic(0.54, 0.98, t))),
+        shieldOpacity: Math.round(255 * (1 - quintic(0.9, 1, t))),
+    };
+}
+
+/**
  * Compute per-element transforms for the Clock <-> Password Prompt transition.
  * `progress` is 0 at the lock-screen clock and 1 at the password prompt
  * (driven by UnlockDialog's adjustment ease or swipe tracker).
  *
- * When `heroAvatar` is true, the resting lock-screen profile picture badge
- * hands off at p > 0.001 directly to AuthPrompt's circular avatar at the exact
- * measured scale (`avatarStartScale`) and vertical offset (`avatarDeltaY`),
- * then glides and blooms smoothly into center-stage while the clock clears
- * completely before the username and glass password entry unfold underneath.
+ * With a resting portrait, start the prompt avatar at its measured position
+ * and size. Going back to the clock follows the same path in reverse.
  */
 export function promptTransitionState(
     progress,
@@ -95,108 +419,61 @@ export function promptTransitionState(
     {
         backdropFocus = true,
         heroAvatar = true,
-        avatarStartScale = 0.45,
+        analog = false,
+        avatarStartScale = 0.5,
         avatarDeltaY = 0,
     } = {}
 ) {
     const p = clamp(progress, 0, 1);
     const sf = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
-    const startScale = clamp(Number.isFinite(avatarStartScale) ? avatarStartScale : 0.45, 0.25, 0.95);
+    const startScale = clamp(Number.isFinite(avatarStartScale) ? avatarStartScale : 0.5, 0.25, 0.95);
     const deltaY = Number.isFinite(avatarDeltaY) ? avatarDeltaY : 0;
 
-    // 1. Clock & date clear completely over the first 28% of progress so clock
-    // digits and date text never collide with the rising profile picture or name.
-    const clockExit = smoothstep(0.0, 0.28, p);
-    const clockCurve = easeOutCubic(clockExit);
+    const clockExit = smoothstep(0, 0.32, p);
     const clockOpacity = Math.round(255 * (1 - clockExit));
-    const clockScale = 1.0 - 0.08 * clockCurve;
-    const clockTranslationY = -58 * clockCurve * sf;
-    const hintOpacity = Math.round(255 * (1 - smoothstep(0.0, 0.18, p)));
+    const clockTranslationY = -clockExit * Math.max(48 * sf, analog ? Math.abs(deltaY) * .3 : 0);
+    const hintOpacity = Math.round(255 * (1 - smoothstep(0, 0.22, p)));
 
-    // 2. Profile picture hero morph (shared-element handoff when heroAvatar is
-    // enabled; clean focal bloom when clock-only mode is active).
-    let avatarOpacity;
-    let avatarScale;
-    let avatarTranslationY;
-    let badgeOpacity;
+    const handoff = p > 0.001;
+    const travel = heroAvatar
+        ? (analog ? smoothstep(.08, .94, p) : smoothstep(.04, .82, p))
+        : smoothstep(0.18, 0.7, p);
+    const badgeOpacity = heroAvatar && !handoff ? 255 : 0;
+    const avatarOpacity = heroAvatar
+        ? (handoff ? 255 : 0)
+        : Math.round(255 * smoothstep(0.18, 0.55, p));
+    const initialScale = heroAvatar ? startScale : 0.92;
+    const avatarScale = initialScale + (1 - initialScale) * travel;
+    const avatarTranslationY = (heroAvatar ? deltaY : 18 * sf) * (1 - travel);
 
-    if (heroAvatar) {
-        const handoff = p > 0.001;
-        badgeOpacity = handoff ? 0 : 255;
-        const avatarT = clamp(p / 0.68, 0, 1);
-        const posCurve = easeOutQuart(avatarT);
-        const scaleCurve = easeOutBackSubtle(avatarT, 0.42);
-        avatarOpacity = handoff ? 255 : 0;
-        avatarScale = startScale + (1.0 - startScale) * scaleCurve;
-        avatarTranslationY = deltaY * (1.0 - posCurve);
-    } else {
-        badgeOpacity = 0;
-        const avatarT = clamp((p - 0.18) / 0.50, 0, 1);
-        avatarOpacity = Math.round(255 * smoothstep(0.16, 0.48, p));
-        avatarScale = 0.78 + 0.22 * easeOutBackSubtle(avatarT, 0.40);
-        avatarTranslationY = 28 * (1.0 - easeOutQuart(avatarT)) * sf;
-    }
+    const nameOpacity = Math.round(255 * smoothstep(0.46, 0.81, p));
+    const nameTranslationY = Math.round(avatarTranslationY * (analog ? .92 : .7));
+    const inputOpacity = Math.round(255 * smoothstep(0.52, 0.94, p));
+    const inputTranslationY = nameTranslationY + Math.round(8 * sf * (1 - smoothstep(0.52, 1, p)));
 
-    // 3. Username settles beneath the arriving profile picture AFTER the clock
-    // has fully cleared (p >= 0.34).
-    const nameT = clamp((p - 0.34) / 0.42, 0, 1);
-    const nameOpacity = Math.round(255 * smoothstep(0.34, 0.68, p));
-    const nameScale = 0.95 + 0.05 * easeOutCubic(nameT);
-    const nameTranslationY = 14 * (1.0 - easeOutQuart(nameT)) * sf;
-
-    // 4. Frosted glass password entry pill unfolds smoothly from beneath the
-    // profile header while keyboard focus stays active from frame 0.
-    const inputT = clamp((p - 0.42) / 0.58, 0, 1);
-    const inputEase = easeOutQuart(inputT);
-    const inputOpacity = Math.round(255 * smoothstep(0.42, 0.84, p));
-    const inputScaleX = 0.88 + 0.12 * inputEase;
-    const inputScaleY = 0.92 + 0.08 * inputEase;
-    const inputTranslationY = -10 * (1.0 - inputEase) * sf;
-
-    // 5. Corner menu buttons (Switch User / Login Options).
-    const menuEnter = smoothstep(0.52, 1.0, p);
-    const menuOpacity = Math.round(255 * menuEnter);
-    const menuScale = 0.92 + 0.08 * easeOutCubic(menuEnter);
-
-    // Container-level prompt state stays neutral when heroAvatar drives
-    // per-element transforms directly so the shared avatar never inherits
-    // competing container scale/opacity.
+    const menuOpacity = Math.round(255 * smoothstep(0.58, 1, p));
     const promptVisible = p > 0;
-    const promptOpacity = promptVisible
-        ? (heroAvatar ? 255 : Math.round(255 * smoothstep(0.14, 0.46, p)))
-        : 0;
-
-    // 6. Subtle camera focus-pull on the blurred backdrop.
-    const focusCurve = backdropFocus ? easeOutCubic(p) : 0;
+    const focusCurve = backdropFocus ? smoothstep(0, 1, p) : 0;
 
     return {
         promptVisible,
         clockVisible: p < 1,
         clockOpacity,
-        clockScale,
         clockTranslationY,
         hintOpacity,
         badgeOpacity,
-        promptOpacity,
-        promptScale: 1.0,
-        promptTranslationY: 0,
+        promptOpacity: promptVisible ? 255 : 0,
         avatarOpacity,
         avatarScale,
         avatarTranslationY,
         nameOpacity,
-        nameScale,
         nameTranslationY,
-        userOpacity: avatarOpacity,
-        userTranslationY: avatarTranslationY,
         inputOpacity,
-        inputScaleX,
-        inputScaleY,
         inputTranslationY,
         menuOpacity,
-        menuScale,
         backdropBlurDelta: 12 * focusCurve,
         backdropDimDelta: 6 * focusCurve,
-        backdropScale: 1.0 + 0.018 * focusCurve,
+        backdropScale: 1.0 + 0.012 * focusCurve,
     };
 }
 

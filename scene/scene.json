@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "heights": [[-14, "night", 0], [-5, "twilight", 0.35], [-1, "twilight", 0.35], [9, "day", 1]],
+  "daylight": {"night": 0, "dawn": 0.35, "dusk": 0.35, "day": 1, "overcast": 1},
+  "steady": {"gloom": 0, "dark": 0, "clouds": 0, "drift": 0.3, "fog": 0, "haze": 0, "rain": 0, "snow": 0, "storm": 0, "stars": 1},
+  "kinds": {
+    "clear": {},
+    "mostly-clear": {"clouds": 0.5, "drift": 0.8},
+    "partly-cloudy": {"clouds": 1, "drift": 1},
+    "overcast": {"gloom": 1, "drift": 1.2, "haze": 0.1, "stars": 0},
+    "fog": {"gloom": 1, "drift": 0.3, "fog": 1, "haze": 0.22, "stars": 0},
+    "drizzle": {"gloom": 1, "drift": 1, "haze": 0.5, "rain": 0.45, "stars": 0},
+    "rain": {"gloom": 1, "dark": 0.14, "drift": 1.5, "haze": 0.75, "rain": 1, "stars": 0},
+    "snow": {"gloom": 1, "dark": 0.11, "drift": 0.8, "haze": 0.45, "snow": 1, "stars": 0},
+    "storm": {"gloom": 1, "dark": 0.42, "drift": 2.4, "haze": 0.9, "rain": 1.45, "storm": 1, "stars": 0}
+  }
+}

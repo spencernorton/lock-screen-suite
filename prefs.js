@@ -4,6 +4,7 @@
 // code than it saves.
 
 import Adw from 'gi://Adw';
+import Cairo from 'cairo';
 import Gtk from 'gi://Gtk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -12,7 +13,108 @@ import Soup from 'gi://Soup?version=3.0';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {drawLayer} from './dialArt.js';
+import {dialAngles, sunlight} from './dialMath.js';
+
 const MONITOR_COUNT = 4;
+
+// Reuse the actual artwork at the display scale and rotate cached layers
+// just while the clock page is on screen.
+function clockPreview(settings, window) {
+    const area = new Gtk.DrawingArea({content_height: 204, can_target: false});
+    area.update_property([Gtk.AccessibleProperty.LABEL], ['Clock preview']);
+    let face, numbers, seconds, lat, lon;
+    let layers = new Map();
+    let tick = 0;
+    let timer = 0;
+    const stop = () => {
+        if (tick)
+            area.remove_tick_callback(tick);
+        if (timer)
+            GLib.source_remove(timer);
+        tick = timer = 0;
+        layers.clear();
+    };
+    const refresh = () => {
+        stop();
+        face = settings.get_string('clock-face');
+        area.visible = face !== 'digital' && settings.get_boolean('clock-enabled');
+        if (!area.get_mapped())
+            return;
+        numbers = settings.get_boolean(face === 'crystal' ? 'crystal-show-numbers' : 'orbit-show-numbers');
+        seconds = settings.get_boolean('clock-show-seconds');
+        lat = settings.get_user_value('weather-latitude')?.get_double() ?? null;
+        lon = settings.get_user_value('weather-longitude')?.get_double() ?? null;
+        area.queue_draw();
+        if (seconds && area.get_settings().gtk_enable_animations) {
+            tick = area.add_tick_callback(() => {
+                area.queue_draw();
+                return GLib.SOURCE_CONTINUE;
+            });
+        } else {
+            timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+                area.queue_draw();
+                return GLib.SOURCE_CONTINUE;
+            });
+        }
+    };
+    area.set_draw_func((widget, cr, width, height) => {
+        const now = new Date();
+        const angles = dialAngles(now);
+        const light = sunlight(now, lat, lon);
+        const scale = widget.get_scale_factor();
+        const size = Math.min(width, height) - 12;
+        const px = size * scale;
+        const layer = (part, angle = 0, opacity = 1) => {
+            let image = layers.get(part);
+            if (!image || image.getWidth() !== px) {
+                image = new Cairo.ImageSurface(Cairo.Format.ARGB32, px, px);
+                const context = new Cairo.Context(image);
+                drawLayer(context, px, px, part, face, numbers);
+                context.$dispose();
+                layers.set(part, image);
+            }
+            cr.save();
+            cr.rotate(angle * Math.PI / 180);
+            cr.scale(1 / scale, 1 / scale);
+            cr.setSourceSurface(image, -px / 2, -px / 2);
+            cr.paintWithAlpha(opacity);
+            cr.restore();
+        };
+        cr.translate(width / 2, height / 2);
+        const shade = new Cairo.LinearGradient(-93, -95, 95, 93);
+        shade.addColorStopRGB(0, .31, .43, .55);
+        shade.addColorStopRGB(1, .055, .12, .19);
+        cr.setSource(shade);
+        cr.arc(0, 0, size * .477, 0, 2 * Math.PI);
+        cr.fill();
+        layer('plate');
+        if (face === 'crystal')
+            layer('glint', light.rotation, light.opacity / 255);
+        layer('hour', angles.hour);
+        layer('minute', angles.minute);
+        if (seconds)
+            layer('second', angles.second);
+        layer('hub');
+    });
+    area.connect('map', refresh);
+    area.connect('unmap', stop);
+    const changed = settings.connect('changed', (_settings, key) => {
+        if (key.startsWith('clock-') || key.endsWith('-show-numbers') ||
+            ['weather-latitude', 'weather-longitude'].includes(key))
+            refresh();
+    });
+    const gtkSettings = area.get_settings();
+    const motion = gtkSettings.connect('notify::gtk-enable-animations', refresh);
+    window.connect('close-request', () => {
+        stop();
+        gtkSettings.disconnect(motion);
+        settings.disconnect(changed);
+        return false;
+    });
+    refresh();
+    return area;
+}
 
 export default class LockScreenSuitePrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -20,7 +122,7 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
         window.set_default_size(820, 720);
 
         window.add(this._buildWallpapersPage(settings));
-        window.add(this._buildClockPage(settings));
+        window.add(this._buildClockPage(settings, window));
         window.add(this._buildWeatherPage(settings));
     }
 
@@ -58,9 +160,15 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
             description: 'Tune how the lock screen transitions into the password prompt and desktop.',
         });
         animGroup.add(this._comboRow(
-            settings, 'unlock-animation-style', 'Unlock transition',
+            settings, 'unlock-animation-style', 'Login & unlock animation',
             [
-                ['reveal', 'Smooth Reveal'],
+                ['dive', 'Perspective Dive'],
+                ['glide', 'Perspective Glide'],
+                ['unfold', 'Panoramic Unfold'],
+                ['horizon', 'Horizon Sweep'],
+                ['bloom', 'Aperture Iris'],
+                ['cascade', 'Cascade Rise'],
+                ['reveal', 'Optical Focus'],
                 ['fade', 'Crossfade'],
                 ['slide', 'Curtain Slide'],
             ]
@@ -261,15 +369,32 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
 
     // ---- Clock ----
 
-    _buildClockPage(settings) {
+    _buildClockPage(settings, window) {
         const page = new Adw.PreferencesPage({
             title: 'Clock',
             icon_name: 'preferences-system-time-symbolic',
         });
 
+        const preview = new Adw.PreferencesGroup();
+        const dial = clockPreview(settings, window);
+        dial.bind_property('visible', preview, 'visible', GObject.BindingFlags.SYNC_CREATE);
+        preview.add(dial);
+        page.add(preview);
+
         const fmt = new Adw.PreferencesGroup({title: 'Format'});
         fmt.add(this._switchRow(settings, 'clock-enabled', 'Show clock'));
-        fmt.add(this._switchRow(settings, 'clock-24h', '24-hour time'));
+        const face = this._comboRow(settings, 'clock-face', 'Clock face', [
+            ['crystal', 'Crystal'], ['orbit', 'Orbit'], ['digital', 'Digital'],
+        ]);
+        fmt.add(face);
+        const crystal = this._switchRow(settings, 'crystal-show-numbers',
+            'Numbers on Crystal', 'Show 12, 3, 6 and 9. The reflection follows daylight.');
+        const orbit = this._switchRow(settings, 'orbit-show-numbers',
+            'Numbers on Orbit', 'Show 12, 3, 6 and 9.');
+        const hourMode = this._switchRow(settings, 'clock-24h', '24-hour time');
+        fmt.add(crystal);
+        fmt.add(orbit);
+        fmt.add(hourMode);
         fmt.add(this._switchRow(settings, 'clock-show-seconds', 'Show seconds'));
         fmt.add(this._switchRow(settings, 'clock-show-date', 'Show date'));
         fmt.add(this._textRow(
@@ -280,10 +405,11 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
         page.add(fmt);
 
         const style = new Adw.PreferencesGroup({title: 'Style'});
+        const digitalRows = [];
         style.add(this._intSliderRow(
-            settings, 'clock-font-size', 'Font size', null, 32, 320
+            settings, 'clock-font-size', 'Clock size', null, 32, 320
         ));
-        style.add(this._comboRow(
+        digitalRows.push(this._comboRow(
             settings, 'clock-font-weight', 'Font weight',
             [
                 ['300', 'Light'],
@@ -293,18 +419,57 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
                 ['700', 'Bold'],
             ]
         ));
-        style.add(this._doubleSliderRow(
+        digitalRows.push(this._doubleSliderRow(
             settings, 'clock-letter-spacing',
             'Letter spacing (px)', null, -8.0, 16.0
         ));
-        style.add(this._textRow(
+        digitalRows.push(this._textRow(
             settings, 'clock-color',
             'Text colour',
             'Hex (#ffffff) or any CSS colour'
         ));
+        for (const row of digitalRows)
+            style.add(row);
+        const sync = () => {
+            crystal.visible = face.selected === 0;
+            orbit.visible = face.selected === 1;
+            hourMode.visible = face.selected === 2;
+            // Only size also applies to the glass dials.
+            for (const row of digitalRows)
+                row.visible = hourMode.visible;
+        };
+        face.connect('notify::selected', sync);
+        sync();
         page.add(style);
 
         return page;
+    }
+
+    // How far the program that prepares photos has come, kept current.
+    _preparedRow() {
+        const row = new Adw.ActionRow({title: 'Prepared photos'});
+        const file = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_data_dir(), 'living-wallpaper', 'status.json']));
+        const refresh = () => {
+            try {
+                const [, bytes] = file.load_contents(null);
+                const now = JSON.parse(new TextDecoder().decode(bytes));
+                row.visible = true;
+                row.subtitle = [
+                    `${now.ready} of ${now.total - now.left_alone} ready`,
+                    now.left_alone ? `${now.left_alone} left as they are` : '',
+                    now.working ? `working on ${GLib.markup_escape_text(now.working, -1)}` : now.note ?? '',
+                    now.failed.length ? `${now.failed.length} could not be prepared` : '',
+                ].filter(Boolean).join(', ');
+            } catch {
+                row.visible = false;    // nothing prepares photos on this computer
+            }
+        };
+        const monitor = file.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        monitor.connect('changed', refresh);
+        row.connect('destroy', () => monitor.cancel());
+        refresh();
+        return row;
     }
 
     // ---- Weather ----
@@ -317,7 +482,7 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
 
         const main = new Adw.PreferencesGroup({title: 'Weather line'});
         main.add(this._switchRow(settings, 'weather-enabled', 'Show weather'));
-        main.add(this._switchRow(settings, 'weather-show-animation', 'Animate atmosphere'));
+        main.add(this._switchRow(settings, 'weather-show-animation', 'Animate the weather'));
         main.add(this._comboRow(
             settings, 'weather-units', 'Units',
             [['imperial', 'Imperial (°F, mph)'], ['metric', 'Metric (°C, km/h)']]
@@ -329,17 +494,19 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
         page.add(main);
 
         const atmo = new Adw.PreferencesGroup({
-            title: 'Atmosphere',
-            description: 'Rain, snow, fog, clouds and stars across the whole ' +
-                'lock screen, placed against sky detected in your wallpaper.',
+            title: 'Weather in the wallpaper',
+            description: 'Rain, snow and fog fall in front of your wallpaper. A photo that has been prepared ' +
+                'for it takes the weather into its landscape and follows the light outside.',
         });
-        atmo.add(this._switchRow(settings, 'weather-atmosphere', 'Show atmosphere'));
+        atmo.add(this._switchRow(settings, 'weather-atmosphere', 'Weather effects',
+            'Off leaves only the line under the clock.'));
+        atmo.add(this._switchRow(settings, 'weather-grading', 'Adjust the wallpaper to the time and weather',
+            'Prepared photos only: dawn, day, dusk or night, in rain or under snow. Off keeps the photo as it was taken.'));
+        atmo.add(this._preparedRow());
         atmo.add(this._intSliderRow(
             settings, 'weather-atmosphere-density',
-            'Density (%)', 'Scales how much rain, snow and stars are drawn.', 25, 200
+            'Heaviness (%)', 'How much rain, snow and fog is drawn.', 25, 200
         ));
-        atmo.add(this._switchRow(settings, 'weather-grading', 'Grade wallpaper for the weather',
-            'Adjusts blur, dim and tint per condition on top of your wallpaper settings.'));
         atmo.add(this._switchRow(settings, 'weather-lightning', 'Lightning flashes'));
         page.add(atmo);
 
@@ -361,7 +528,7 @@ export default class LockScreenSuitePrefs extends ExtensionPreferences {
             settings, 'weather-icon-size', 'Symbolic icon size (px)', null, 16, 64
         ));
         style.add(this._intSliderRow(
-            settings, 'weather-font-size', 'Text size (px)', null, 12, 64
+            settings, 'weather-font-size', 'Text size (px)', 'A glass clock keeps the line small enough to suit the dial.', 12, 64
         ));
         page.add(style);
 

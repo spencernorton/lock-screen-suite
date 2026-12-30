@@ -6,7 +6,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUR_PLAN = ROOT / "blurPlan.js"
-BLUR_EFFECT = (ROOT / "blurEffect.js").read_text()
+BLUR_EFFECT = "".join(path.read_text() for path in [
+    ROOT / "blurEffect.js", ROOT / "gpuPass.js", *sorted((ROOT / "scene").glob("blur-*.glsl"))])
 LOCK_SCREEN = (ROOT / "lockScreen.js").read_text()
 
 

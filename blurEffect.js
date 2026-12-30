@@ -27,199 +27,20 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 
+import {addPassNode, configureLayer, createTarget, makeSnippet, setFloat} from './gpuPass.js';
 import {computeKawasePlan, levelSize, upsampleFilterScale} from './blurPlan.js';
-
-const DOWNSAMPLE_DECL = `
-uniform float texel_x;
-uniform float texel_y;
-`;
-
-// 13-tap Jimenez (SIGGRAPH 2014) anti-aliased box-tent downsample.
-// Weights: center 4/32 + 4 inner 4/32 + 4 axial 2/32 + 4 corner 1/32 = 32/32.
-const DOWNSAMPLE_CODE = `
-vec2 t = vec2(texel_x, texel_y);
-vec2 t2 = t * 2.0;
-vec2 uv = cogl_tex_coord_in[0].xy;
-
-vec4 a = texture2D(cogl_sampler0, uv + vec2(-t2.x,  t2.y));
-vec4 b = texture2D(cogl_sampler0, uv + vec2(  0.0,  t2.y));
-vec4 c = texture2D(cogl_sampler0, uv + vec2( t2.x,  t2.y));
-
-vec4 d = texture2D(cogl_sampler0, uv + vec2(-t2.x,   0.0));
-vec4 e = texture2D(cogl_sampler0, uv);
-vec4 f = texture2D(cogl_sampler0, uv + vec2( t2.x,   0.0));
-
-vec4 g = texture2D(cogl_sampler0, uv + vec2(-t2.x, -t2.y));
-vec4 h = texture2D(cogl_sampler0, uv + vec2(  0.0, -t2.y));
-vec4 i = texture2D(cogl_sampler0, uv + vec2( t2.x, -t2.y));
-
-vec4 j = texture2D(cogl_sampler0, uv + vec2(-t.x,  t.y));
-vec4 k = texture2D(cogl_sampler0, uv + vec2( t.x,  t.y));
-vec4 l = texture2D(cogl_sampler0, uv + vec2(-t.x, -t.y));
-vec4 m = texture2D(cogl_sampler0, uv + vec2( t.x, -t.y));
-
-vec4 sum = e * 0.125;
-sum += (j + k + l + m) * 0.125;
-sum += (b + d + f + h) * 0.0625;
-sum += (a + c + g + i) * 0.03125;
-cogl_color_out = sum;
-`;
-
-const UPSAMPLE_DECL = `
-uniform float step_x;
-uniform float step_y;
-uniform float level_blend;
-`;
-
-// 9-tap isotropic 3x3 B-spline tent filter: [1, 2, 1; 2, 4, 2; 1, 2, 1] / 16.
-const UPSAMPLE_CODE = `
-vec2 d = vec2(step_x, step_y);
-vec2 uv = cogl_tex_coord_in[0].xy;
-
-vec4 sum = texture2D(cogl_sampler0, uv) * 4.0;
-sum += (texture2D(cogl_sampler0, uv + vec2(-d.x,  0.0)) +
-        texture2D(cogl_sampler0, uv + vec2( d.x,  0.0)) +
-        texture2D(cogl_sampler0, uv + vec2( 0.0, -d.y)) +
-        texture2D(cogl_sampler0, uv + vec2( 0.0,  d.y))) * 2.0;
-sum +=  texture2D(cogl_sampler0, uv + vec2(-d.x, -d.y)) +
-        texture2D(cogl_sampler0, uv + vec2( d.x, -d.y)) +
-        texture2D(cogl_sampler0, uv + vec2(-d.x,  d.y)) +
-        texture2D(cogl_sampler0, uv + vec2( d.x,  d.y));
-
-vec4 color = sum * 0.0625;
-if (level_blend < 1.0)
-    color = mix(texture2D(cogl_sampler1, uv), color, level_blend);
-cogl_color_out = color;
-`;
-
-const OUTPUT_DECL = `
-uniform float step_x;
-uniform float step_y;
-uniform float level_blend;
-uniform float brightness;
-uniform float zoom;
-`;
-
-const OUTPUT_CODE = `
-vec2 d = vec2(step_x, step_y);
-vec2 uv = (cogl_tex_coord_in[0].xy - vec2(0.5)) / max(zoom, 1.0) + vec2(0.5);
-vec4 color;
-if (level_blend <= 0.0) {
-    color = texture2D(cogl_sampler1, uv);
-} else {
-    vec4 sum = texture2D(cogl_sampler0, uv) * 4.0;
-    sum += (texture2D(cogl_sampler0, uv + vec2(-d.x,  0.0)) +
-            texture2D(cogl_sampler0, uv + vec2( d.x,  0.0)) +
-            texture2D(cogl_sampler0, uv + vec2( 0.0, -d.y)) +
-            texture2D(cogl_sampler0, uv + vec2( 0.0,  d.y))) * 2.0;
-    sum +=  texture2D(cogl_sampler0, uv + vec2(-d.x, -d.y)) +
-            texture2D(cogl_sampler0, uv + vec2( d.x, -d.y)) +
-            texture2D(cogl_sampler0, uv + vec2(-d.x,  d.y)) +
-            texture2D(cogl_sampler0, uv + vec2( d.x,  d.y));
-    color = sum * 0.0625;
-    if (level_blend < 1.0)
-        color = mix(texture2D(cogl_sampler1, uv), color, level_blend);
-}
-color.rgb *= brightness;
-float n1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-float n2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
-float tpdf = (n1 + n2 - 1.0) / 255.0;
-float maxRgb = max(color.a, 0.0);
-color.rgb = clamp(color.rgb + vec3(tpdf) * maxRgb, 0.0, maxRgb);
-cogl_color_out = color * cogl_color_in.a;
-`;
+import {part} from './sceneShader.js';
 
 let _downSnippet = null;
 let _upSnippet = null;
 let _outputSnippet = null;
 
-function makeSnippet(declarations, code) {
-    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, declarations, null);
-    snippet.set_replace(code);
-    return snippet;
-}
-
 function getSnippets() {
-    if (!_downSnippet)
-        _downSnippet = makeSnippet(DOWNSAMPLE_DECL, DOWNSAMPLE_CODE);
-    if (!_upSnippet)
-        _upSnippet = makeSnippet(UPSAMPLE_DECL, UPSAMPLE_CODE);
-    if (!_outputSnippet)
-        _outputSnippet = makeSnippet(OUTPUT_DECL, OUTPUT_CODE);
+    const snippet = name => makeSnippet(part(name).declarations, part(name).code);
+    _downSnippet ??= snippet('blur-down');
+    _upSnippet ??= snippet('blur-up');
+    _outputSnippet ??= snippet('blur-out');
     return {down: _downSnippet, up: _upSnippet, output: _outputSnippet};
-}
-
-function setFloat(pipeline, name, value) {
-    const loc = pipeline.get_uniform_location(name);
-    if (loc >= 0)
-        pipeline.set_uniform_1f(loc, value);
-}
-
-function configureLayer(pipeline, layer, texture) {
-    pipeline.set_layer_texture(layer, texture);
-    pipeline.set_layer_filters(layer, Cogl.PipelineFilter.LINEAR, Cogl.PipelineFilter.LINEAR);
-    pipeline.set_layer_wrap_mode(layer, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
-}
-
-function allocateOffscreen(context, width, height) {
-    // Prefer 16-bit half-float offscreens so multi-pass accumulation never
-    // bakes 8-bit contour steps into dark wallpapers. Fall back cleanly to
-    // 16-bit unorm and standard 8-bit RGBA on drivers without FP16 FBOs.
-    const candidates = [];
-    if (typeof Cogl.Texture2D.new_with_format === 'function') {
-        if (Cogl.PixelFormat?.RGBA_FP_16161616_PRE !== undefined)
-            candidates.push({label: 'fp16', format: Cogl.PixelFormat.RGBA_FP_16161616_PRE});
-        if (Cogl.PixelFormat?.RGBA_16161616_PRE !== undefined)
-            candidates.push({label: 'u16', format: Cogl.PixelFormat.RGBA_16161616_PRE});
-    }
-
-    for (const candidate of candidates) {
-        try {
-            const texture = Cogl.Texture2D.new_with_format(
-                context, width, height, candidate.format
-            );
-            texture.allocate();
-            const framebuffer = Cogl.Offscreen.new_with_texture(texture);
-            framebuffer.allocate();
-            return {texture, framebuffer, pixelFormat: candidate.label};
-        } catch {
-            // Driver/context does not support this high-bit-depth FBO format.
-        }
-    }
-
-    const texture = Cogl.Texture2D.new_with_size(context, width, height);
-    texture.set_components(Cogl.TextureComponents.RGBA);
-    texture.allocate();
-    const framebuffer = Cogl.Offscreen.new_with_texture(texture);
-    framebuffer.allocate();
-    return {texture, framebuffer, pixelFormat: 'u8'};
-}
-
-function createTarget(context, width, height, logicalWidth, logicalHeight) {
-    const {texture, framebuffer, pixelFormat} = allocateOffscreen(context, width, height);
-    framebuffer.set_viewport(0, 0, width, height);
-    framebuffer.orthographic(0, 0, logicalWidth, logicalHeight, -1, 1);
-
-    const layerPipeline = Cogl.Pipeline.new(context);
-    layerPipeline.set_layer_texture(0, texture);
-
-    return {texture, framebuffer, layerPipeline, width, height, pixelFormat};
-}
-
-function addPassNode(parent, target, pipeline, logicalWidth, logicalHeight, name) {
-    const layerNode = Clutter.LayerNode.new_to_framebuffer(
-        target.framebuffer,
-        target.layerPipeline
-    );
-    layerNode.set_name(name);
-    parent.add_child(layerNode);
-
-    const pipelineNode = new Clutter.PipelineNode(pipeline);
-    pipelineNode.set_name(`${name} sample`);
-    pipelineNode.add_rectangle(new Clutter.ActorBox({
-        x1: 0, y1: 0, x2: logicalWidth, y2: logicalHeight,
-    }));
-    layerNode.add_child(pipelineNode);
 }
 
 export const LockBlurEffect = GObject.registerClass({
@@ -246,6 +67,7 @@ export const LockBlurEffect = GObject.registerClass({
         this._radius = 0.0;
         this._brightness = 1.0;
         this._zoom = 1.0;
+        this._scene = null;
         this._context = null;
         this._texWidth = 0;
         this._texHeight = 0;
@@ -258,6 +80,8 @@ export const LockBlurEffect = GObject.registerClass({
         this._downPipelines = [];
         this._upPipelines = [];
         this._outputPipeline = null;
+        this._finished = null;
+        this._finishPipeline = null;
         this._appliedPasses = -1;
         this._appliedBlend = -1;
         this._pyramidValid = false;
@@ -314,8 +138,33 @@ export const LockBlurEffect = GObject.registerClass({
         this._changed('zoom');
     }
 
+    // The wallpaper with its light and weather, or null for the wallpaper alone.
+    // The renderer keeps its own cached picture, so moving weather never
+    // touches the actor or the blur.
+    setScene(renderer) {
+        if (renderer === this._scene) {
+            if (renderer)
+                this.queue_repaint();
+            return;
+        }
+        this._scene?.release();
+        this._scene = renderer;
+        this._sourceChanged();
+        if (this._isNeutral())
+            this._releaseTargets();
+        this.queue_repaint();
+    }
+
+    // The blur starts from the captured wallpaper, or from the scene's picture.
+    _sourceChanged() {
+        this._pyramidValid = false;
+        this._pyramidLevelsBuilt = 0;
+        this._blurValid = false;
+        this._pyramidSource = null;
+    }
+
     _isNeutral() {
-        return this._radius <= 0.05 && this._brightness >= 0.999 && this._zoom <= 1.0005;
+        return !this._scene && this._radius <= 0.05 && this._brightness >= 0.999 && this._zoom <= 1.0005;
     }
 
     _changed(property) {
@@ -375,6 +224,8 @@ export const LockBlurEffect = GObject.registerClass({
         this._downPipelines = [];
         this._upPipelines = [];
         this._outputPipeline = null;
+        this._finished = null;
+        this._finishPipeline = null;
         this._context = null;
         this._texWidth = 0;
         this._texHeight = 0;
@@ -387,6 +238,8 @@ export const LockBlurEffect = GObject.registerClass({
         this._pyramidValid = false;
         this._pyramidLevelsBuilt = 0;
         this._blurValid = false;
+        this._pyramidSource = null;
+        this._scene?.release();
     }
 
     _ensureTargets(context, texW, texH, logicalW, logicalH, passes) {
@@ -453,6 +306,17 @@ export const LockBlurEffect = GObject.registerClass({
             this._outputPipeline = pipe;
         }
 
+        // The blur as it would show without weather, for the weather to fall over.
+        if (this._scene?.plain && passes >= 1 && !this._finishPipeline) {
+            this._finished = createTarget(context, texW, texH, logicalW, logicalH);
+            const pipe = Cogl.Pipeline.new(context);
+            configureLayer(pipe, 0, this._downTargets[1].texture);
+            configureLayer(pipe, 1, this._downTargets[0].texture);
+            pipe.add_snippet(snippets.output);
+            this._finishPipeline = pipe;
+            this._appliedPasses = -1;       // give it the sampling below
+        }
+
         if (passes > this._passesAllocated)
             this._passesAllocated = passes;
     }
@@ -477,12 +341,18 @@ export const LockBlurEffect = GObject.registerClass({
             ? this._downTargets[0]
             : (passes === 1 ? this._downTargets[1] : this._upTargets[1]);
         const outScale = upsampleFilterScale(0, passes, blend);
-        configureLayer(this._outputPipeline, 0, outSrc.texture);
-        setFloat(this._outputPipeline, 'step_x', outScale / outSrc.width);
-        setFloat(this._outputPipeline, 'step_y', outScale / outSrc.height);
-        setFloat(this._outputPipeline, 'level_blend', passes === 0 ? 0.0 : (passes === 1 ? blend : 1.0));
-        setFloat(this._outputPipeline, 'brightness', this._brightness);
-        setFloat(this._outputPipeline, 'zoom', this._zoom);
+        const finish = (pipe, brightness, zoom) => {
+            configureLayer(pipe, 0, outSrc.texture);
+            setFloat(pipe, 'step_x', outScale / outSrc.width);
+            setFloat(pipe, 'step_y', outScale / outSrc.height);
+            setFloat(pipe, 'level_blend', passes === 0 ? 0.0 : (passes === 1 ? blend : 1.0));
+            setFloat(pipe, 'brightness', brightness);
+            setFloat(pipe, 'zoom', zoom);
+        };
+        finish(this._outputPipeline, this._brightness, this._zoom);
+        // The weather dims and zooms for itself.
+        if (this._finishPipeline)
+            finish(this._finishPipeline, 1.0, 1.0);
 
         this._appliedPasses = passes;
         this._appliedBlend = blend;
@@ -523,6 +393,7 @@ export const LockBlurEffect = GObject.registerClass({
         const resourceScale = Math.max(1, actor.get_resource_scale?.() ?? 1);
         const texW = Math.max(1, Math.ceil(logicalW * resourceScale));
         const texH = Math.max(1, Math.ceil(logicalH * resourceScale));
+        const scene = this._scene;
         const {passes, blend} = computeKawasePlan(this._radius * resourceScale, texW, texH);
 
         try {
@@ -530,9 +401,10 @@ export const LockBlurEffect = GObject.registerClass({
             this._configureSampling(passes, blend);
 
             const dirty = (flags & Clutter.EffectPaintFlags.ACTOR_DIRTY) !== 0;
+            const captured = !this._pyramidValid || dirty;
             let pyramidRebuilt = false;
 
-            if (!this._pyramidValid || dirty) {
+            if (captured) {
                 const sourceLayer = Clutter.LayerNode.new_to_framebuffer(
                     this._downTargets[0].framebuffer,
                     this._downTargets[0].layerPipeline
@@ -540,35 +412,33 @@ export const LockBlurEffect = GObject.registerClass({
                 sourceLayer.set_name('LssBlur source');
                 sourceLayer.add_child(new Clutter.ActorNode(actor, 255));
                 node.add_child(sourceLayer);
-
-                for (let level = 1; level <= passes; level++) {
-                    addPassNode(
-                        node,
-                        this._downTargets[level],
-                        this._downPipelines[level],
-                        logicalW,
-                        logicalH,
-                        `LssBlur down ${level}`
-                    );
-                }
-
                 this._pyramidValid = true;
-                this._pyramidLevelsBuilt = passes;
+                this._pyramidLevelsBuilt = 0;
                 pyramidRebuilt = true;
-            } else if (passes > this._pyramidLevelsBuilt) {
-                // Extend the cached downsample pyramid only for newly required
-                // deeper octaves (e.g., when blur deepens on password prompt).
-                for (let level = this._pyramidLevelsBuilt + 1; level <= passes; level++) {
-                    addPassNode(
-                        node,
-                        this._downTargets[level],
-                        this._downPipelines[level],
-                        logicalW,
-                        logicalH,
-                        `LssBlur down ${level}`
-                    );
-                }
-                this._pyramidLevelsBuilt = passes;
+            }
+            if (scene?.addPasses(node, context, this._downTargets[0], logicalW, logicalH, captured)) {
+                this._pyramidLevelsBuilt = 0;
+                pyramidRebuilt = true;
+            }
+            const source = scene ? scene.base : this._downTargets[0];
+            if (passes >= 1 && this._pyramidSource !== source.texture) {
+                this._pyramidSource = source.texture;
+                configureLayer(this._downPipelines[1], 0, source.texture);
+                this._pyramidLevelsBuilt = 0;
+            }
+
+            // Build only the levels that are missing, such as the deeper
+            // ones the blur needs as the password prompt opens.
+            for (let level = this._pyramidLevelsBuilt + 1; level <= passes; level++) {
+                addPassNode(
+                    node,
+                    this._downTargets[level],
+                    this._downPipelines[level],
+                    logicalW,
+                    logicalH,
+                    `LssBlur down ${level}`
+                );
+                this._pyramidLevelsBuilt = level;
                 pyramidRebuilt = true;
             }
 
@@ -583,15 +453,23 @@ export const LockBlurEffect = GObject.registerClass({
                         `LssBlur up ${level}`
                     );
                 }
+                if (scene?.plain && passes >= 1)
+                    addPassNode(node, this._finished, this._finishPipeline, logicalW, logicalH, 'LssBlur finish');
                 this._blurValid = true;
             }
 
             const opacity = actor.get_paint_opacity() / 255.0;
             const outColor = new Cogl.Color();
             outColor.init_from_4f(opacity, opacity, opacity, opacity);
-            this._outputPipeline.set_color(outColor);
+            let output = this._outputPipeline;
+            if (scene) {
+                const soft = passes === 0 ? source : scene.plain ? this._finished
+                    : passes === 1 ? this._downTargets[1] : this._upTargets[1];
+                output = scene.output(soft.texture, 1 / soft.width, 1 / soft.height);
+            }
+            output.set_color(outColor);
 
-            const outNode = new Clutter.PipelineNode(this._outputPipeline);
+            const outNode = new Clutter.PipelineNode(output);
             outNode.set_name('LssBlur output');
             outNode.add_rectangle(new Clutter.ActorBox({
                 x1: 0, y1: 0, x2: logicalW, y2: logicalH,

@@ -1,8 +1,8 @@
 <h1 align="center">Lock Screen Suite</h1>
 
 <p align="center">
-  <strong>A lock screen worth looking at: your wallpapers, a big clock and the weather.</strong><br>
-  A GNOME Shell extension that gives the lock screen a wallpaper per monitor with blur and dim, its own clock layout, and a weather atmosphere that lives around the clock: when it rains, the clock gets rained on.
+  <strong>Your wallpapers, a compact clock and the weather on the GNOME lock screen.</strong><br>
+  A GNOME Shell extension that gives the lock screen a wallpaper per monitor with blur and dim, glass or digital clocks, unlock animations, and the weather outside: rain, snow and fog in front of your own wallpaper.
 </p>
 
 <p align="center">
@@ -14,9 +14,9 @@
   <a href="https://buy.stripe.com/8x26oH2U44f65TRe574wM04"><img alt="Donate" src="https://img.shields.io/badge/donate-Stripe-635bff.svg?logo=stripe&logoColor=white"></a>
 </p>
 
-<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/demos/lock-screen-still.png"><img src="docs/demos/lock-screen.gif" alt="Watch the lock screen’s seconds update over the softened demonstration wallpaper." width="900"></picture></p>
+<p align="center"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/demos/lock-screen-still.png"><img src="docs/demos/lock-screen.gif" alt="Rain falls across a mountain wallpaper on the lock screen, behind a glass clock, the date and the current temperature." width="900"></picture></p>
 
-The real GNOME lock dialog in an isolated session, with a generated wallpaper and weather disabled. [Recording source and still image](docs/demos/README.md).
+The real GNOME lock dialog in an isolated session, with a generated wallpaper and a made-up weather reading. [Recording source and still image](docs/demos/README.md).
 
 Lock Screen Suite restyles GNOME Shell's unlock dialog without replacing it: GNOME still owns the lock itself, the password prompt and the notifications. It supports GNOME Shell 48, 49 and 50.
 
@@ -24,11 +24,15 @@ Lock Screen Suite restyles GNOME Shell's unlock dialog without replacing it: GNO
 
 **A wallpaper per monitor.** Pick an image for each of up to four monitors, with a blur radius and a dim level, or leave a monitor on the system lock-screen wallpaper.
 
-**Its own clock.** Twelve- or 24-hour time with optional seconds and date, in the size, weight, colour, letter spacing and date format you choose.
+**Clock faces.** Crystal and Orbit are glass dials with the date above them, optional 12, 3, 6 and 9, and a sweeping second hand; the highlight on Crystal follows the sun. Digital has 12- and 24-hour time, font and colour options. Choose one in the Clock tab.
 
-**The current weather, as weather.** Rain slanted by the real wind splashes on the clock cluster's roof, rolls to a corner, and drips off; snow settles on that roof and melts; fog gathers at its base; clouds and their shadows drift behind and above it; and at night a starfield with the moon at its current phase fills the sky around it — all in a bounded stage around the clock on the primary monitor, between the wallpaper and the clock. Sky is detected in the wallpaper itself, inside that stage, so stars never land on trees and a forest wallpaper simply stays dark; the wallpaper is also graded for the condition, and dimmed at night by an amount measured from its own sky. Under the clock, one slim line keeps the numbers: a symbolic icon, the temperature, the condition, and today's high and low. Refreshed on an interval you set, from [Open-Meteo](https://open-meteo.com/). The last result is cached, so the lock screen has something to show as soon as the machine wakes, and locking again within the interval makes no new request. The weather appears once you have chosen a place.
+**Unlock animations.** Nine ways to bring the desktop in after unlocking, and after signing in where the session opens on the desktop, as on Ubuntu: Perspective Dive, Perspective Glide, Panoramic Unfold, Horizon Sweep, Aperture Iris, Cascade Rise, Optical Focus, Crossfade and Curtain Slide. A key, click, scroll or tap finishes the one at sign-in early. With reduced motion they do not play.
 
-**Your location stays yours.** The weather is fetched only for a place you pick from a search in the preferences, or for latitude and longitude you enter. The extension never looks your location up by itself, and the lock screen makes no request other than the forecast.
+**The weather in your wallpaper.** When it rains, snows or is foggy outside, it does so in front of your wallpaper on every monitor, slanted by the real wind, and your blur and dim settings stay as they are. It pauses behind the password prompt, keeps still with reduced motion, and stops when the screens go dark. You can set how heavy it is or turn it off.
+
+**Photos prepared for the weather.** A photo can come with the same view at dawn, day, dusk and night, under cloud, in rain and under snow, and a map of its sky and distances. The lock screen then follows the light outside, lets rain pass behind nearer trees, and adds drifting clouds, lightning and stars; once you have such photos, wallpapers stay sharp until the password prompt opens, and only prepared ones show weather. The extension only reads them, and there is no public tool that makes them yet: [`sceneLibrary.js`](sceneLibrary.js) describes the format for anyone who wants to write one.
+
+**Your location stays yours.** One line under the clock shows the temperature and the condition from [Open-Meteo](https://open-meteo.com/), for a place you pick from a search in the preferences or for a latitude and longitude you enter. The extension never looks your location up by itself. The last result is cached, so locking again within the refresh interval makes no new request.
 
 ## Install
 
@@ -78,6 +82,8 @@ The same release carries `gnome-shell-extension-lock-screen-suite_*_all.deb`, wh
 | Path | Purpose |
 |---|---|
 | dconf `/org/gnome/shell/extensions/lock-screen-suite/` | Your settings, the chosen place and its coordinates, and the last weather result |
+| `~/.local/share/living-wallpaper` | Prepared photos, if you have any. Only read, never written |
+| `~/.cache/norvi-weather/current.json` | A recent forecast for the same place from another program, if there is one. It is read first and saves a request |
 
 The only network requests are the forecast for your chosen coordinates, and the place search when you use it in preferences, both to Open-Meteo.
 
@@ -94,6 +100,7 @@ The only network requests are the forecast for your chosen coordinates, and the 
 python3 -m unittest discover -s tests      # what CI runs, with tests/static-check.py
 python3 tests/static-check.py
 scripts/build.sh                           # the release zip and .deb, into dist/
+tests/shell/runtime.sh dist/*.zip          # drive the built zip in a private GNOME Shell
 ```
 
 ## Licence

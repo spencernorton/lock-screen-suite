@@ -25,33 +25,22 @@ class LiveReconciliationTests(unittest.TestCase):
                     f"{label} can regress to truncating its final glyph",
                 )
 
-    def test_atmosphere_timeline_lives_exactly_as_long_as_its_actor(self) -> None:
-        body = ATMOSPHERE[ATMOSPHERE.index("function loopSeconds"):]
+    def test_the_weather_loop_lives_exactly_as_long_as_its_wallpaper(self) -> None:
+        body = ATMOSPHERE[ATMOSPHERE.index("class WeatherLoop {"):]
         body = body[: body.index("\n}\n")]
+        self.assertIn("actor.connect('destroy', () => this.dispose())", body)
+        dispose = body[body.index("    dispose() {"):]
+        for step in ("this._stop()", "disconnect(this._mappedId)", "disconnect(this._destroyId)",
+                     "this._unwatchScreen()", "this.actor = null"):
+            self.assertIn(step, dispose)
+        self.assertEqual(ATMOSPHERE.count("GLib.timeout_add("), 1)
 
-        # Starts only once the actor has a stage, pauses while it is unmapped.
-        self.assertLess(body.index("if (actor.mapped && screenOn() && !frozen)"), body.index("timeline.start()"))
-        self.assertIn("timeline.pause()", body)
-        self.assertIn("actor.connect('notify::mapped'", body)
-        # Stops when the actor is destroyed — and when layers are rebuilt
-        # on the same actor, which must retire the previous timeline
-        # completely or every rebuild adds another running loop.
-        self.assertIn("const dispose = () =>", body)
-        self.assertIn("actor.disconnect(mappedId)", body)
-        self.assertIn("timeline.stop()", body)
-        self.assertIn("timeline._lssDispose = dispose", body)
-        self.assertIn("actor.connect('destroy', dispose)", body)
-        self.assertIn("this._timeline?._lssDispose?.()", ATMOSPHERE)
-        # Rooted on the actor, so GJS does not collect it mid-animation.
-        self.assertIn("actor._lssTimeline = timeline", body)
-
-    def test_atmosphere_timeline_pauses_while_the_monitors_are_off(self) -> None:
-        body = ATMOSPHERE[ATMOSPHERE.index("function loopSeconds"):]
-        body = body[: body.index("\n}\n")]
+    def test_the_weather_pauses_while_the_monitors_are_off(self) -> None:
         # The unlock dialog stays mapped while GNOME blanks the screen, so
-        # `mapped` alone kept a timeline running flat out behind dark monitors.
-        self.assertIn("if (actor.mapped && screenOn() && !frozen)", body)
-        self.assertIn("unwatchScreen();", body)
+        # `mapped` alone would keep the weather running behind dark monitors.
+        body = ATMOSPHERE[ATMOSPHERE.index("    _sync() {"):]
+        body = body[: body.index("\n    }\n")]
+        self.assertIn("if (!this.actor.mapped || !screenOn() || this._frozen) {\n            this._stop();", body)
         screen = (ROOT / "screen.js").read_text()
         watch = screen[screen.index("export function watchScreen"):]
         watch = watch[: watch.index("\n}\n")]
@@ -59,23 +48,6 @@ class LiveReconciliationTests(unittest.TestCase):
         self.assertIn("(proxy, error) =>", watch)
         self.assertIn("'g-properties-changed'", watch)
         self.assertNotIn("_sync(", watch)
-
-    def test_every_running_frame_is_drawn(self) -> None:
-        body = ATMOSPHERE[ATMOSPHERE.index("function loopSeconds"):]
-        body = body[: body.index("\n}\n")]
-        frame = body[body.index("timeline.connect('new-frame'"):]
-        frame = frame[: frame.index("});")]
-        # A frame with nothing drawn is not paced by the display, so a slow
-        # particle that rounds to the same pixel would spin the main loop
-        # at a full core. Positions may be applied at a capped rate, but a
-        # redraw must still be queued every frame — on the bounded stage
-        # actor, so the damage is the clock's rectangle, not every
-        # monitor. The stage-wide version lagged the wake transition.
-        self.assertIn("actor.queue_redraw()", frame)
-        build = ATMOSPHERE[ATMOSPHERE.index("    _buildLayers() {"):]
-        build = build[: build.index("\n    }\n")]
-        self.assertIn("loopSeconds(actor, ", build)
-        self.assertNotIn("loopSeconds(this, ", build)
 
     def test_the_clock_does_not_redraw_behind_dark_monitors(self) -> None:
         tick = CLOCK[CLOCK.index("    _scheduleNextTick() {"):]
