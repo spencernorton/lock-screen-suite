@@ -5,6 +5,8 @@ schemas/gschemas.compiled
 debian/.debhelper/
 debian/files
 debian/gnome-shell-extension-lock-screen-suite/
+debian/lock-screen-suite-login/
+debian/*.debhelper
 debian/*.substvars
 debian/*.log
 debian/debhelper-build-stamp

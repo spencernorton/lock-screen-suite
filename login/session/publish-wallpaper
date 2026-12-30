@@ -1,0 +1,396 @@
+#!/usr/bin/python3 -I
+"""Hand what the lock screen shows to the login screen, which cannot look into a home folder.
+
+Runs in the desktop session, started by publish.js. It gives these files to
+lock-screen-suite-login.socket, whose service checks and keeps them:
+
+  scene.json      what is on each monitor
+  picture-*.jpg   the picture on a monitor
+  */*.avif        its other looks, where it has been prepared for the weather
+  background.jpg  all monitors in one blurred picture, for the moments before and
+                  after the scene, and whenever the scene cannot be shown
+  made-of.json    what all this was made of, to see when it has to be made again
+
+They are cut to what can be seen of them, and go without the metadata of their files.
+"""
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
+from gi.repository import GdkPixbuf, Gio, GLib
+
+MADE_OF = Path("/var/lib/lock-screen-suite-login/made-of.json")
+SOCKET = "/run/lock-screen-suite-login.sock"
+LOCK_SCREEN = "org.gnome.shell.extensions.lock-screen-suite"
+DESKTOP = "org.gnome.desktop.background"
+INTERFACE = "org.gnome.desktop.interface"
+WALLPAPERS = "org.gnome.shell.extensions.wallpaper-suite"
+STYLES = {"centered", "scaled", "spanned", "stretched", "wallpaper", "zoom"}
+LOOKS = {"photo", "maps", "day", "cloudy", "dawn", "dusk", "night", "overcast", "overcast-night", "snow", "snow-night"}
+RENDERING = 1       # raise it when the same input gives other files
+MOST_PIXELS, LONGEST_SIDE = 40_000_000, 16384   # of one picture, as in receive
+MOST_TEXT = 16 << 10
+
+
+@dataclass(frozen=True)
+class Monitor:
+    x: int
+    y: int
+    width: int
+    height: int
+    scale: float = 1    # how many of these pixels GNOME counts as one, for sizes such as the blur
+    dense: float = 1    # how many pixels of the monitor there are to one of these
+
+    @property
+    def place(self):
+        return f"{self.width}x{self.height}+{self.x}+{self.y}"
+
+
+def monitors():
+    """The monitors as GNOME Shell counts them, in its order."""
+    name = "org.gnome.Mutter.DisplayConfig"
+    _serial, outputs, logical, properties = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+        name, "/org/gnome/Mutter/DisplayConfig", name, "GetCurrentState",
+        None, None, Gio.DBusCallFlags.NONE, 2000, None).unpack()
+    sizes = {output[0]: mode[1:3] for output, modes, _ in outputs for mode in modes if mode[-1].get("is-current")}
+    found = []
+    for x, y, scale, transform, _primary, shown, _ in logical:
+        width, height = sizes[shown[0][0]]
+        if transform % 2:
+            width, height = height, width
+        if properties.get("layout-mode") == 1:
+            found.append(Monitor(x, y, round(width / scale), round(height / scale), 1, scale))
+        else:
+            found.append(Monitor(x, y, width, height, scale))
+    return found
+
+
+def settings(schema):
+    """The settings of a schema, or None where it is not installed."""
+    found = Gio.SettingsSchemaSource.get_default().lookup(schema, True)
+    return Gio.Settings.new(schema) if found else None
+
+
+def local_path(uri):
+    """The file behind a path or an address, or None."""
+    path = (Gio.File.new_for_path(uri) if uri.startswith("/") else Gio.File.new_for_uri(uri)).get_path() if uri else None
+    return path if path and os.path.isfile(path) else None
+
+
+def wallpapers(screens):
+    """(picture, style, photo) for each monitor, as lockScreen.js and PhotoFinder choose them.
+
+    `photo` is the file that may have been prepared for the weather. It is not the
+    picture itself when Wallpaper Suite has made one picture of several photos.
+    """
+    lock, desktop, suite = settings(LOCK_SCREEN), settings(DESKTOP), settings(WALLPAPERS)
+    # GNOME's lock screen shows the desktop's wallpaper, in dark style the dark one.
+    dark = settings(INTERFACE).get_string("color-scheme") == "prefer-dark"
+    shared = local_path(desktop.get_string("picture-uri-dark" if dark else "picture-uri"))
+    style = desktop.get_string("picture-options")
+    chosen, fills = {}, {}
+    if style == "spanned" and suite and shared and "/wallpaper-suite/" in shared:
+        chosen = suite.get_value("monitor-assignments").unpack()
+        fills = suite.get_value("monitor-modes").unpack()
+    found = []
+    for index, screen in enumerate(screens):
+        own = local_path(lock.get_string(f"wallpaper-monitor-{index + 1}")) if index < 4 else None
+        if own:
+            found.append((own, "zoom", own))
+        elif not shared or style not in STYLES:
+            raise ValueError(f"no picture is shown ({style})")
+        elif style == "spanned":
+            found.append((shared, style, chosen.get(screen.place) if fills.get(screen.place, "zoom") == "zoom" else None))
+        else:
+            found.append((shared, style, shared if style == "zoom" else None))
+    return found
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def prepared_looks(library, photos, photo, screen):
+    """The files with the prepared looks of a photo as it is now, as SceneLibrary finds them."""
+    entry = photos.get(photo) or {}
+    # Packs are cut for 16:9; other shapes show the photo as it is.
+    if not re.fullmatch("[0-9a-f]+", str(entry.get("pack"))) or abs(screen.width / screen.height - 16 / 9) > 0.02:
+        return []
+    try:
+        info = os.stat(photo)
+        if (info.st_size, int(info.st_mtime)) != (entry.get("size"), entry.get("mtime")):
+            return []
+        # As SceneLibrary does, only landscapes: any other kind is shown as it is.
+        if read_json(library / "packs" / entry["pack"] / "meta.json").get("kind") != "landscape":
+            return []
+        return [file for file in sorted((library / "packs" / entry["pack"]).iterdir())
+                if (file.name == "meta.json" or file.suffix == ".avif" and file.stem in LOOKS)
+                and file.is_file() and not file.is_symlink()]
+    except OSError:
+        return []
+
+
+def decode(path):
+    try:
+        image = Image.open(path)
+        image.load()
+        return image
+    except UnidentifiedImageError:
+        # GNOME's own loader knows more kinds, such as JPEG XL.
+        pixels = GdkPixbuf.Pixbuf.new_from_file(path).apply_embedded_orientation()
+        mode = "RGBA" if pixels.get_has_alpha() else "RGB"
+        return Image.frombytes(mode, (pixels.get_width(), pixels.get_height()), pixels.read_pixel_bytes().get_data(),
+                               "raw", mode, pixels.get_rowstride())
+
+
+def load(path):
+    """Only the picture, in plain sRGB: a photo file can carry its place, camera and a thumbnail."""
+    image = decode(path)
+    picture = ImageOps.exif_transpose(image)
+    clean = Image.new("RGB", picture.size)
+    if picture.has_transparency_data:
+        picture = picture.convert("RGBA")
+        clean.paste(picture, mask=picture.getchannel("A"))
+    else:
+        clean.paste(picture.convert("RGB"))
+    profile = image.info.get("icc_profile")
+    if profile:
+        try:
+            profile = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+            if not ImageCms.getProfileDescription(profile).startswith("sRGB"):
+                clean = ImageCms.profileToProfile(clean, profile, ImageCms.createProfile("sRGB"))
+        except (ImageCms.PyCMSError, OSError):
+            pass        # a profile for something else than RGB, or a broken one
+    return clean
+
+
+def jpeg(picture):
+    smaller = min((MOST_PIXELS / picture.width / picture.height) ** 0.5, LONGEST_SIDE / picture.width, LONGEST_SIDE / picture.height)
+    if smaller < 1:
+        picture = picture.resize((int(picture.width * smaller), int(picture.height * smaller)), Image.Resampling.LANCZOS)
+    file = io.BytesIO()
+    picture.save(file, format="JPEG", quality=95, subsampling=0)
+    return file.getvalue()
+
+
+def only_picture(path):
+    """A prepared look as it is, or drawn anew when its file holds more than the picture."""
+    data = path.read_bytes()
+    boxes, at = [], 0
+    while at < len(data):
+        size = max(8, int.from_bytes(data[at:at + 4], "big"))
+        boxes.append((data[at + 4:at + 8], data[at + 8:at + size]))
+        at += size
+    about = b"".join(content for kind, content in boxes if kind != b"mdat")
+    items = re.findall(rb"infe(?:\x02.{7}|\x03.{9})(.{4})", about, re.DOTALL)
+    plain = [kind for kind, _ in boxes] == [b"ftyp", b"meta", b"mdat"] and items and set(items) <= {b"av01", b"grid"} and \
+        not re.search(rb"colr(?!nclx)|udes|uuid", about)
+    return data if plain else jpeg(load(path))
+
+
+def seen(size, style, screen, stage):
+    """The part of a picture of this size that a monitor shows: left, top, right and bottom."""
+    width, height = size
+    if style == "spanned":
+        across, down = width / stage[0], height / stage[1]
+        return (screen.x * across, screen.y * down, (screen.x + screen.width) * across, (screen.y + screen.height) * down)
+    if style == "zoom":
+        wide, high = min(width, height * screen.width / screen.height), min(height, width * screen.height / screen.width)
+    elif style == "centered":
+        # An even number less, so that what is left stays exactly where it was.
+        wide, high = (size - max(0, size - round(shown * screen.dense)) // 2 * 2
+                      for size, shown in ((width, screen.width), (height, screen.height)))
+    else:
+        wide, high = width, height
+    return ((width - wide) / 2, (height - high) / 2, (width + wide) / 2, (height + high) / 2)
+
+
+def cut(image, part):
+    left, top, right, bottom = part
+    size = max(1, round(right - left)), max(1, round(bottom - top))
+    return image if size == image.size else image.resize(size, Image.Resampling.LANCZOS, box=part)
+
+
+def blurred(image, sigma, brightness, noise):
+    """Blur and darken like the lock screen, in floating point and with fine noise, so skies do not band."""
+    import numpy as np
+
+    def box(values, radius, axis):
+        if radius <= 0:
+            return values
+        edges = [(0, 0)] * 3
+        edges[axis] = (radius + 1, radius)
+        total = np.cumsum(np.pad(values, edges, mode="edge"), axis=axis, dtype=np.float64)
+        width, length = 2 * radius + 1, values.shape[axis]
+        upper = np.take(total, range(width, width + length), axis=axis)
+        return ((upper - np.take(total, range(length), axis=axis)) / width).astype(np.float32)
+
+    values = np.asarray(image, dtype=np.float32)
+    if sigma > 0.1:
+        # Three box filters in each direction come close to a Gaussian of this width.
+        narrow = int(np.sqrt(4 * sigma * sigma + 1))
+        narrow -= narrow % 2 == 0
+        count = round((12 * sigma * sigma - 3 * narrow * narrow - 12 * narrow - 9) / (-4 * narrow - 4))
+        for step in range(3):
+            radius = (narrow if step < count else narrow + 2) // 2
+            values = box(box(values, radius, 1), radius, 0)
+    grain = noise.random((*values.shape[:2], 2), dtype=np.float32).sum(axis=2, keepdims=True) - 1
+    return Image.fromarray(np.rint(np.clip(values * brightness + grain, 0, 255)).astype(np.uint8))
+
+
+def digest(*parts):
+    whole = hashlib.sha256()
+    for part in parts:
+        whole.update(hashlib.sha256(part).digest())
+    return whole.hexdigest()
+
+
+class Wallpapers:
+    """What is on the monitors, and the files for the login screen made from it."""
+
+    def __init__(self, screens):
+        lock, library = settings(LOCK_SCREEN), Path(GLib.get_user_data_dir()) / "living-wallpaper"
+        self.radius, self.dim = lock.get_int("wallpaper-blur-radius"), lock.get_int("wallpaper-dim-percent")
+        self.stage = max(m.x + m.width for m in screens), max(m.y + m.height for m in screens)
+        photos = read_json(library / "index.json").get("photos", {})
+        self.prepared, self.incomplete = bool(photos), False
+        self.loaded, digests = {}, {}
+        self.views = []         # (monitor, picture, style, its digest, looks, their digest)
+        for screen, (picture, style, photo) in zip(screens, wallpapers(screens)):
+            if picture not in digests:
+                digests[picture] = digest(Path(picture).read_bytes())
+            looks = prepared_looks(library, photos, photo, screen)
+            self.views.append((screen, picture, style, digests[picture], looks,
+                               digest(*(part for file in looks for part in (file.name.encode(), file.read_bytes())))))
+
+    def made_of(self):
+        return {"rendering": RENDERING, "blur": self.radius, "dim": self.dim, "prepared": self.prepared, "monitors": [
+            [*vars(screen).values(), style, picture, bool(looks) and pack]
+            for screen, _, style, picture, looks, pack in self.views]}
+
+    def shown(self, picture, style, screen):
+        """The picture as it is on a monitor, and which part of the file that is."""
+        if picture not in self.loaded:
+            self.loaded[picture] = load(picture)
+        image = self.loaded[picture]
+        part = seen(image.size, style, screen, self.stage)
+        return cut(image, part), part
+
+    def looks(self, files, pack):
+        """The other looks of a photo, or nothing when they cannot be used: then the photo is shown as it is."""
+        try:
+            found = {f"{pack}/{file.name}": file.read_bytes() if file.name == "meta.json" else only_picture(file) for file in files}
+            if not 0 < len(found[f"{pack}/meta.json"]) <= MOST_TEXT:
+                raise ValueError("their description is too long")
+            return found
+        except Exception as error:
+            self.incomplete = True
+            print(f"publish-wallpaper: without the looks of a photo: {error}", file=sys.stderr)
+            return {}
+
+    def scene(self):
+        files, monitors = {}, {}
+        for screen, picture, style, made, looks, pack in self.views:
+            image, part = self.shown(picture, style, screen)
+            name = f"picture-{digest(made.encode(), repr(part).encode())[:16]}.jpg"
+            if name not in files:
+                files[name] = jpeg(image)
+            pack = pack[:16] if looks else None
+            if looks and f"{pack}/meta.json" not in files:
+                files.update(self.looks(looks, pack))
+            monitors[screen.place] = {"picture": name, "style": "zoom" if style == "spanned" else style,
+                                      "pack": pack if f"{pack}/meta.json" in files else None}
+        files["scene.json"] = as_json({"format": 1, "prepared": self.prepared, "monitors": monitors})
+        return files
+
+    def background(self):
+        import numpy as np
+        noise = np.random.default_rng(0)
+        whole = Image.new("RGB", self.stage)
+        # Each monitor by itself, so that no colour runs over from the one beside it.
+        for screen, picture, style, *_ in self.views:
+            # At half its size: the blur leaves nothing finer. The blur effect's sigma is half its
+            # radius, and half of that at half size.
+            half = max(1, screen.width // 2), max(1, screen.height // 2)
+            part = blurred(ImageOps.fit(self.shown(picture, style, screen)[0], half, Image.Resampling.LANCZOS),
+                           self.radius * screen.scale / 4, max(0.1, 1 - self.dim / 100), noise)
+            whole.paste(part.resize((screen.width, screen.height), Image.Resampling.BILINEAR), (screen.x, screen.y))
+        return {"background.jpg": jpeg(whole)}
+
+
+def as_json(document):
+    return json.dumps(document).encode()
+
+
+class Refused(Exception):
+    pass
+
+
+def hand_over(files):
+    with socket.socket(socket.AF_UNIX) as line:
+        line.settimeout(60)
+        line.connect(SOCKET)
+        line.sendall(as_json([[name, len(data)] for name, data in files.items()]) + b"\n")
+        for data in files.values():
+            line.sendall(data)
+        with line.makefile() as answers:
+            answer = answers.readline().strip()
+    if answer != "ok":
+        raise Refused(answer or "no answer")
+
+
+def main():
+    try:
+        screens = monitors()
+    except (GLib.Error, LookupError) as error:
+        print(f"publish-wallpaper: the monitors are not known: {error}", file=sys.stderr)
+        return 1
+    if not screens:
+        return 0        # all unplugged: what they last showed stays
+    files, made_of, failed = {}, {"rendering": RENDERING, "monitors": []}, 0
+    try:
+        now = Wallpapers(screens)
+        made_of = now.made_of()
+    except (OSError, ValueError) as error:
+        # Nothing older than what is on the screen stays readable.
+        now = None
+        print(f"publish-wallpaper: the login screen keeps its plain background: {error}", file=sys.stderr)
+    if read_json(MADE_OF) == made_of:
+        return 0
+    for part in (now.scene, now.background) if now else ():
+        try:
+            files.update(part())
+        except Exception as error:      # one without the other is still better than neither
+            failed = 1
+            print(f"publish-wallpaper: no {part.__name__}: {error}", file=sys.stderr)
+    # After a failure this does not count as made, so the next time tries again.
+    failed = failed or int(bool(now and now.incomplete))
+    # What is refused must not leave older pictures there: then less, and in the end none.
+    for some in (files, {name: data for name, data in files.items() if name == "background.jpg"}, {}):
+        try:
+            hand_over({**some, "made-of.json": as_json({"failed": True} if failed else made_of)})
+            break
+        except Refused as error:
+            failed = 1
+            print(f"publish-wallpaper: refused: {error}", file=sys.stderr)
+        except OSError as error:
+            print(f"publish-wallpaper: not handed over: {error}", file=sys.stderr)
+            return 1
+    return failed
+
+
+if __name__ == "__main__":
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"    # the others only spin while numpy loads
+    sys.exit(main())

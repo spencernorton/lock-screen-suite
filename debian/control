@@ -16,6 +16,7 @@ Depends:
  gir1.2-rsvg-2.0,
  gir1.2-soup-3.0
 Recommends: norvi-archive-keyring
+Suggests: lock-screen-suite-login
 Description: GNOME Shell extension: per-monitor lock screen, clock and weather
  Gives the GNOME Shell lock screen a wallpaper per monitor with blur and dim,
  glass or digital clocks, unlock animations, and the current weather: one line
@@ -25,3 +26,32 @@ Description: GNOME Shell extension: per-monitor lock screen, clock and weather
  .
  After installing, log out and back in once, then enable it with
  `gnome-extensions enable lock-screen-suite@spencercnorton.github.io`.
+
+Package: lock-screen-suite-login
+Architecture: all
+Depends:
+ ${misc:Depends},
+ gdm3,
+ gir1.2-gdkpixbuf-2.0,
+ gir1.2-glib-2.0,
+ gjs,
+ gnome-shell (>= 50~),
+ gnome-shell (<< 51~),
+ gnome-shell-extension-lock-screen-suite (= ${binary:Version}),
+ python3,
+ python3-gi,
+ python3-numpy,
+ python3-pil
+Recommends: norvi-archive-keyring
+Description: GNOME login screen that looks like the lock screen
+ Shows the wallpapers, clock and weather of Lock Screen Suite on the login
+ screen, so that starting the computer and unlocking it look the same. GDM keeps
+ doing everything that has to do with signing in.
+ .
+ The login screen cannot look into a home folder. The session therefore hands
+ over the wallpaper, the clock settings and the current weather, and a service
+ keeps them in /var/lib/lock-screen-suite-login, where every account can read
+ them.
+ With one account on the computer it is used without asking; otherwise choose one
+ with `lock-screen-suite-login-account`. Removing the package brings Ubuntu's own
+ login screen back.

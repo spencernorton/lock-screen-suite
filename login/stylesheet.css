@@ -1,0 +1,132 @@
+/* The login screen on top of GNOME's own style. The password prompt is the lock
+ * screen's, so its rules come from there. */
+@import url("file:///usr/share/gnome-shell/extensions/lock-screen-suite@spencercnorton.github.io/stylesheet.css");
+
+/* The account chooser on glass, for several accounts and for the button in the corner. */
+.login-dialog .login-dialog-user-list-view {
+  width: 27em;
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list {
+  margin: 8px 10px 12px;
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item {
+  padding: 12px 16px;
+  border-radius: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-top-color: rgba(255, 255, 255, 0.48);
+  background-color: rgba(16, 24, 34, 0.38);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+  transition-duration: 130ms;
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:hover {
+  background-color: rgba(32, 50, 72, 0.45);
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:focus,
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:selected,
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:focus:hover,
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:selected:hover {
+  background-color: rgba(22, 37, 54, 0.43);
+  border-color: rgba(255, 255, 255, 0.64);
+  box-shadow: inset 0 0 0 1px rgba(223, 243, 255, 0.84) !important;
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:active,
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:active:hover,
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:active:focus {
+  background-color: rgba(12, 20, 32, 0.58);
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item .user-icon {
+  icon-size: 100px;
+  border-color: rgba(255, 255, 255, 0.42);
+}
+.login-dialog .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:logged-in .user-icon {
+  border-color: -st-accent-color;
+}
+.login-dialog .user-widget .user-widget-label {
+  color: #ffffff;
+  font-weight: 500;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.48);
+}
+
+.login-dialog .login-dialog-not-listed-button {
+  margin: 0 10px;
+  background-color: rgba(16, 24, 34, 0.32);
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.login-dialog .login-dialog-not-listed-button:focus,
+.login-dialog .login-dialog-not-listed-button:hover,
+.login-dialog .login-dialog-not-listed-button:focus:hover,
+.login-dialog .login-dialog-not-listed-button:active,
+.login-dialog .login-dialog-not-listed-button:active:hover,
+.login-dialog .login-dialog-not-listed-button:active:focus {
+  background-color: rgba(16, 24, 34, 0.54);
+}
+
+/* The password view as in the session, also for a name typed by hand. */
+.login-dialog .user-widget.vertical .user-icon {
+  icon-size: 208px;
+  border: 2px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+}
+.login-dialog .login-dialog-prompt-entry {
+  color: white;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 10px 16px;
+  background-color: rgba(16, 24, 34, 0.38);
+}
+.login-dialog .login-dialog-prompt-entry:hover {
+  background-color: rgba(24, 27, 35, 0.44);
+}
+.login-dialog .login-dialog-prompt-entry:focus {
+  background-color: rgba(16, 24, 34, 0.44);
+  border-color: rgba(223, 243, 255, 0.72);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28) !important;
+}
+.login-dialog .login-dialog-prompt-entry:insensitive {
+  background-color: rgba(16, 24, 34, 0.28);
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* The clock and weather above it. */
+.login-dialog .lss-login, .lss-login .lss-clock {spacing: 0; padding: 0;}
+.lss-greeter-header {spacing: 4px; min-width: 30em;}
+.lss-login .lss-weather {spacing: 0; margin-top: 36px;}
+.lss-login .login-dialog-user-list-view {margin-top: 28px;}
+.login-dialog .lss-solo .login-dialog-user-list-view {
+  padding: 0; margin: 0; width: 196px;
+}
+.login-dialog .lss-solo .login-dialog-user-list-view .login-dialog-user-list {
+  margin: 0; padding: 0; spacing: 0;
+}
+.login-dialog .lss-solo .login-dialog-user-list .login-dialog-user-list-item,
+.login-dialog .lss-solo .login-dialog-user-list .login-dialog-user-list-item:selected,
+.login-dialog .lss-solo .login-dialog-user-list .login-dialog-user-list-item:focus,
+.login-dialog .lss-solo .login-dialog-user-list .login-dialog-user-list-item:hover {
+  background-color: transparent; border: none; box-shadow: none;
+  /* The scroll view clips the list's content rectangle. The circular
+     shadow must fit inside the button itself on every focus state. */
+  padding: 28px 0 48px; margin: 0; border-radius: 999px;
+}
+.login-dialog .lss-solo .user-widget.horizontal {spacing: 0; padding: 0; margin: 0;}
+.login-dialog .lss-solo .login-dialog-user-list-item .user-icon {
+  icon-size: 104px;
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  background-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.30);
+}
+.login-dialog .lss-solo .login-dialog-user-list-item:hover .user-icon,
+.login-dialog .lss-solo .login-dialog-user-list-item:focus .user-icon {
+  border-color: rgba(255, 255, 255, 0.62);
+}
+
+/* No portrait at rest: the lock screen's hint, on GNOME's button for the account. */
+.login-dialog .lss-hint .login-dialog-user-list-view {width: 30em; margin-top: 4px;}
+.login-dialog .lss-hint .login-dialog-user-list .login-dialog-user-list-item,
+.login-dialog .lss-hint .login-dialog-user-list .login-dialog-user-list-item:selected,
+.login-dialog .lss-hint .login-dialog-user-list .login-dialog-user-list-item:focus,
+.login-dialog .lss-hint .login-dialog-user-list .login-dialog-user-list-item:hover {padding: 0;}
+.lss-hint-label {
+  margin-top: 2em; padding: 6px 18px; border-radius: 16px;
+  font-weight: normal; color: #ffffff; text-align: center;
+}

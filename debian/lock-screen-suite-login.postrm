@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    # Everything in it was made by this package, from files that are still there.
+    rm -rf /var/lib/lock-screen-suite-login
+    if [ "$1" = remove ] && [ -d /run/systemd/system ] && [ -x /usr/share/gdm/generate-config ]; then
+        /usr/share/gdm/generate-config || true
+    fi
+fi
+
+#DEBHELPER#

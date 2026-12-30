@@ -25,7 +25,7 @@ class LocationTests(unittest.TestCase):
     def test_unset_coordinates_fetch_nothing(self) -> None:
         loop = SERVICE[SERVICE.index("async _runFetchLoop"):]
         loop = loop[: loop.index("\n    }\n")]
-        unset = loop.index("if (this._coordinatesUnset())")
+        unset = loop.index("if (!this.hasPlace())")
         self.assertLess(unset, loop.index("this._fetch("), "the loop must not fetch before a location exists")
         self.assertIn("return;", loop[unset:loop.index("this._fetch(")])
 

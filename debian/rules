@@ -1,3 +1,8 @@
 #!/usr/bin/make -f
 %:
 	dh $@
+
+# dh_install keeps the names of files, and these two need another one.
+execute_after_dh_install:
+	install -D -m 644 login/gdm/settings debian/lock-screen-suite-login/usr/share/gdm/dconf/50-lock-screen-suite-login
+	install -D -m 644 login/gdm/locks debian/lock-screen-suite-login/usr/share/gdm/dconf/locks/50-lock-screen-suite-login-locks

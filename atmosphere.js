@@ -117,7 +117,11 @@ class WeatherLoop {
 export class Atmosphere {
     // backdrops() returns the dialog's wallpaper actors, one per monitor, and
     // payload() the latest reading. The owner calls sync() when either changes.
-    constructor({settings, service, payload, monitors, backdrops, clockBoxFor, fileForMonitor, noise}) {
+    // The login screen has no access to the user's folders, so it brings its own
+    // finder and library, and the light instead of the place (login/scene.js).
+    constructor({settings, service, payload, monitors, backdrops, clockBoxFor, fileForMonitor, noise,
+        finder = new PhotoFinder(fileForMonitor), library = new SceneLibrary(),
+        light = now => lightAt(now, ...this._place())}) {
         this._settings = settings;
         this._service = service;
         this._payload = payload;
@@ -125,8 +129,9 @@ export class Atmosphere {
         this._backdrops = backdrops;
         this._clockBoxFor = clockBoxFor;
         this._noise = noise;
-        this._finder = new PhotoFinder(fileForMonitor);
-        this._library = new SceneLibrary();
+        this._finder = finder;
+        this._library = library;
+        this._light = light;
         this._motion = new SceneMotion();
         this._views = new Map();        // monitor index: {renderer, pack, shown}
         this._broken = new Set();       // folders with a picture that cannot be read
@@ -263,7 +268,7 @@ export class Atmosphere {
         } else {
             motion.hold(kind);
         }
-        this._lightAt ??= lightAt(new Date(), ...this._place());
+        this._lightAt ??= this._light(new Date());
         const weather = {
             wind: animate ? motion.steady(windOf(payload)) : windOf(payload), animate, density: this._settings.get_int('weather-atmosphere-density') / 100,
         };

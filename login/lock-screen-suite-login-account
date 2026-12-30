@@ -1,0 +1,48 @@
+#!/bin/sh
+# Choose whose lock screen the login screen shows. The folder belongs to root;
+# receive takes files for it from the session of the account in `account` only.
+set -eu
+home=/var/lib/lock-screen-suite-login
+
+usage() {
+    cat <<'TEXT'
+Usage: lock-screen-suite-login-account            show whose lock screen is used
+       lock-screen-suite-login-account ACCOUNT    use this account's from now on
+       lock-screen-suite-login-account --none     use nobody's
+
+The clock, the weather and the wallpaper of that account are then visible to
+everybody before signing in.
+TEXT
+}
+
+# In the session of an account, if it is signed in.
+session() {
+    [ -d /run/systemd/system ] && systemctl --user -M "$2@" "$1" lock-screen-suite-login.service 2> /dev/null
+}
+
+# "name:number", because the number of a deleted account is given out again.
+before=$(cut -d: -f1 "$home/account" 2> /dev/null || true)
+if [ -n "$before" ] && [ "$before:$(id -u -- "$before" 2> /dev/null)" != "$(cat "$home/account")" ]; then
+    before=
+fi
+case "${1-}" in
+    "") echo "${before:-nobody}"; exit ;;
+    -h|--help) usage; exit ;;
+    --none) account= ;;
+    -*) usage >&2; exit 2 ;;
+    *) account=$(id -un -- "$1") ;;
+esac
+[ -z "$before" ] || session stop "$before" || true
+# receive holds the same lock while it writes, and asks again who is chosen.
+(umask 077 && : >> "$home/.lock")
+exec 9<> "$home/.lock"
+flock -w 90 9
+find "$home" -mindepth 1 ! -name .lock -delete
+if [ -n "$account" ]; then
+    echo "$account:$(id -u -- "$account")" > "$home/account"
+    chmod 644 "$home/account"
+fi
+exec 9<&-
+if [ -n "$account" ]; then
+    session restart "$account" || echo "The login screen follows when $account signs in next."
+fi

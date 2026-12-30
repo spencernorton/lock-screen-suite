@@ -1,0 +1,17 @@
+[Unit]
+Description=Show the lock screen's clock, weather and wallpaper on the login screen
+PartOf=graphical-session.target
+Requisite=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# Only for the account chosen with lock-screen-suite-login-account.
+ExecCondition=/usr/bin/grep -Fqx %u:%U /var/lib/lock-screen-suite-login/account
+ExecStart=/usr/bin/gjs -m /usr/libexec/lock-screen-suite-login/publish.js
+Restart=on-failure
+RestartSec=15
+UMask=0022
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

@@ -27,7 +27,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends git ca-certificates python3 nodejs zip build-essential libglib2.0-bin \
-            debhelper dpkg-dev shellcheck
+            debhelper dpkg-dev shellcheck python3-gi gir1.2-gdkpixbuf-2.0 python3-numpy python3-pil
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -37,7 +37,7 @@ jobs:
           python3 tests/static-check.py
           glib-compile-schemas --strict --dry-run schemas
       - name: Shell scripts
-        run: shellcheck scripts/build.sh
+        run: shellcheck scripts/build.sh login/lock-screen-suite-login-account debian/lock-screen-suite-login.p*
       - name: Build twice and compare
         run: |
           git config --system --add safe.directory "$GITHUB_WORKSPACE"

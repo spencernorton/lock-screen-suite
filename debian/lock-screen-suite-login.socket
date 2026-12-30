@@ -1,0 +1,13 @@
+[Unit]
+Description=Hand the lock screen's look to the login screen
+
+[Socket]
+ListenStream=/run/lock-screen-suite-login.sock
+# Everybody can connect; receive serves the chosen account only.
+SocketMode=0666
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

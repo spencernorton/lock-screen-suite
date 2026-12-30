@@ -163,7 +163,7 @@ export class LockScreenCustomizer {
 
         if (!file) {
             // No override -> fall back to upstream behaviour (uses the
-            // org.gnome.desktop.screensaver picture-uri wallpaper), but swap
+            // desktop's wallpaper), but swap
             // upstream's single-downscale Shell.BlurEffect for our smooth
             // 16-bit pyramid blur. Track the newly added child explicitly so
             // child reordering by other extensions never skips monitors.

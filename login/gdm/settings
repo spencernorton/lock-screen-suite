@@ -1,0 +1,10 @@
+# GDM reads this with its own defaults whenever it starts. A setting in
+# /etc/gdm3/greeter.dconf-defaults comes after this one and wins.
+[org/gnome/shell]
+enabled-extensions=['lock-screen-suite-login@spencercnorton.github.io']
+allow-extension-installation=false
+
+# The desktop opens from the same picture, and it is there before any extension.
+[com/ubuntu/login-screen]
+background-picture-uri='file:///var/lib/lock-screen-suite-login/background.jpg'
+background-size='cover'

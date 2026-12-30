@@ -32,6 +32,8 @@ Lock Screen Suite restyles GNOME Shell's unlock dialog without replacing it: GNO
 
 **Photos prepared for the weather.** A photo can come with the same view at dawn, day, dusk and night, under cloud, in rain and under snow, and a map of its sky and distances. The lock screen then follows the light outside, lets rain pass behind nearer trees, and adds drifting clouds, lightning and stars; once you have such photos, wallpapers stay sharp until the password prompt opens, and only prepared ones show weather. The extension only reads them, and there is no public tool that makes them yet: [`sceneLibrary.js`](sceneLibrary.js) describes the format for anyone who wants to write one.
 
+**The login screen too.** With the package `lock-screen-suite-login`, GDM's login screen shows the same wallpapers in the same light and weather, the same clock and the same password prompt, so starting the computer and unlocking it look alike. With one account it shows no name or picture before you press a key. It needs GNOME 50 and is made for Ubuntu 26.04.
+
 **Your location stays yours.** One line under the clock shows the temperature and the condition from [Open-Meteo](https://open-meteo.com/), for a place you pick from a search in the preferences or for a latitude and longitude you enter. The extension never looks your location up by itself. The last result is cached, so locking again within the refresh interval makes no new request.
 
 ## Install
@@ -72,6 +74,22 @@ gnome-extensions prefs lock-screen-suite@spencercnorton.github.io
 
 The same release carries `gnome-shell-extension-lock-screen-suite_*_all.deb`, which installs the extension for every user and its settings schema system-wide: `sudo apt install ./gnome-shell-extension-lock-screen-suite_*_all.deb`. Then log out and in and enable it as above.
 
+### The login screen
+
+```bash
+sudo apt install lock-screen-suite-login
+```
+
+It shows from the next time you start the computer. With one account on the computer, its lock screen is used. With several, choose one:
+
+```bash
+sudo lock-screen-suite-login-account alice
+```
+
+The login screen has its own user and cannot look into a home folder. While that account is signed in, a service in its session therefore hands over the wallpaper and the clock and weather settings. A second service, which runs as root without root's privileges, checks them and keeps them where the login screen, and every other account on the computer, can read them. The wallpaper is cut to what is visible of it, and a photo's metadata is left out. Your place and a date format of your own stay out; the light of the day is that of a region about 500 km wide. `sudo lock-screen-suite-login-account --none` removes the copy.
+
+`sudo apt remove lock-screen-suite-login` brings Ubuntu's login screen back. The package edits no file of GDM or GNOME: it adds its settings to the folder GDM collects them from, and a setting of yours in `/etc/gdm3/greeter.dconf-defaults` wins over them.
+
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md): one entry per release
@@ -84,6 +102,7 @@ The same release carries `gnome-shell-extension-lock-screen-suite_*_all.deb`, wh
 | dconf `/org/gnome/shell/extensions/lock-screen-suite/` | Your settings, the chosen place and its coordinates, and the last weather result |
 | `~/.local/share/living-wallpaper` | Prepared photos, if you have any. Only read, never written |
 | `~/.cache/norvi-weather/current.json` | A recent forecast for the same place from another program, if there is one. It is read first and saves a request |
+| `/var/lib/lock-screen-suite-login` | With the login screen package: the wallpaper, clock settings and weather it shows, readable by every account |
 
 The only network requests are the forecast for your chosen coordinates, and the place search when you use it in preferences, both to Open-Meteo.
 
