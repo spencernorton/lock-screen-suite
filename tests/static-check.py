@@ -21,11 +21,11 @@ changelog = (ROOT / "CHANGELOG.md").read_text()
 check(f"## {version} — " in changelog, f"CHANGELOG.md has no entry for {version}")
 deb = (ROOT / "debian/changelog").read_text().splitlines()[0]
 check(f"({version})" in deb, f"debian/changelog does not start at {version}")
-for line in (ROOT / "debian/install").read_text().splitlines():
+for line in (ROOT / "debian/gnome-shell-extension-lock-screen-suite.install").read_text().splitlines():
     dest = line.split()[-1]
     check(dest == "usr/share/glib-2.0/schemas" or dest == f"usr/share/gnome-shell/extensions/{UUID}"
           or dest.startswith(f"usr/share/gnome-shell/extensions/{UUID}/"),
-          f"debian/install installs outside {UUID} and the schema directory")
+          f"the extension package installs outside {UUID} and the schema directory")
 schema_id = meta.get("settings-schema", "")
 schema = ROOT / "schemas" / f"{schema_id}.gschema.xml"
 check(schema.is_file(), f"no schema file for settings-schema {schema_id!r}")
@@ -39,7 +39,7 @@ check(f"gnome-extensions enable {UUID}" in (ROOT / "debian/control").read_text()
 check("unlock-dialog" in meta.get("session-modes", []), "the extension must declare the unlock-dialog session mode")
 if shutil.which("node"):
     with tempfile.TemporaryDirectory() as tmp:
-        for source in sorted(ROOT.glob("*.js")):
+        for source in sorted([*ROOT.glob("*.js"), *(ROOT / "login").rglob("*.js")]):
             module = pathlib.Path(tmp, source.stem + ".mjs")
             module.write_text(source.read_text())
             result = subprocess.run(["node", "--check", str(module)], capture_output=True, text=True)

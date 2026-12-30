@@ -1,0 +1,36 @@
+[Unit]
+Description=Take the lock screen's look for the login screen
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/lock-screen-suite-login/receive
+StandardInput=socket
+StandardError=journal
+RuntimeMaxSec=60
+MemoryMax=768M
+UMask=0022
+ReadWritePaths=/var/lib/lock-screen-suite-login
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

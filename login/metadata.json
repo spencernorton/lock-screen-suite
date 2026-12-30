@@ -1,0 +1,12 @@
+{
+    "uuid": "lock-screen-suite-login@spencercnorton.github.io",
+    "name": "Lock Screen Suite Login",
+    "description": "Shows the lock screen's wallpapers, clock and weather on the login screen.",
+    "shell-version": [
+        "50"
+    ],
+    "session-modes": [
+        "gdm"
+    ],
+    "url": "https://github.com/spencernorton/lock-screen-suite"
+}

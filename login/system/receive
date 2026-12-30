@@ -1,0 +1,213 @@
+#!/usr/bin/python3 -I
+"""Take what a desktop session hands over for the login screen, and keep it where GDM can read it.
+
+lock-screen-suite-login.socket starts this for every connection, as root but without
+root's privileges and without a network. The login screen reads only files written
+here, so a session cannot put a pipe or a link in its way, or change a file after it
+was looked at. Only the account chosen with lock-screen-suite-login-account is served.
+
+A message is one line of JSON, [[name, size], ...], and then the bytes of these files
+in that order. It holds either clock.json or, with made-of.json, all pictures; what
+was there before and is not in it goes. The answer is "ok" or what is wrong. The looks
+of a prepared photo that are not in order are left out; the photo itself is shown then.
+"""
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+
+HOME = Path("/var/lib/lock-screen-suite-login")
+STYLES = {"centered", "scaled", "spanned", "stretched", "wallpaper", "zoom"}
+LOOKS = ["photo", "maps", "day", "cloudy", "dawn", "dusk", "night", "overcast", "overcast-night", "snow", "snow-night"]
+# What a file may be called, and how many bytes it may have.
+TEXT = re.compile(r"clock\.json|made-of\.json|scene\.json|[0-9a-f]{1,64}/meta\.json")
+PICTURE = re.compile(rf"background\.jpg|picture-[0-9a-f]{{16}}\.jpg|[0-9a-f]{{1,64}}/(?:{'|'.join(LOOKS)})\.avif")
+MOST_TEXT, MOST_PICTURE, MOST_FILES, MOST_ALTOGETHER = 16 << 10, 64 << 20, 256, 400 << 20
+# The login screen holds pictures unpacked: in one of them, and in all together.
+MOST_PIXELS, MOST_PIXELS_ALTOGETHER, LONGEST_SIDE = 40_000_000, 640_000_000, 16384
+
+
+def read(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("the message ends early")
+    return data
+
+
+def measured(data):
+    """The size of a picture, from its header alone."""
+    try:
+        if data[:2] == b"\xff\xd8":
+            at = 2
+            while data[at] == 0xFF:
+                kind = data[at + 1]
+                if 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):
+                    height, width = struct.unpack_from(">HH", data, at + 5)
+                    return width, height
+                at += 2 + struct.unpack_from(">H", data, at + 2)[0]
+        elif data[4:12] == b"ftypavif":
+            sizes = [struct.unpack(">II", size) for size in re.findall(rb"ispe\0{4}(.{8})", data, re.DOTALL)]
+            return max(width for width, _ in sizes), max(height for _, height in sizes)
+    except (IndexError, struct.error, ValueError):
+        pass
+    raise ValueError("not a JPEG or AVIF picture")
+
+
+def part(value):
+    """A number from 0 to 1, as the light of a picture is described."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise ValueError("a number is out of range")
+    return value
+
+
+def plain_looks(meta):
+    """What is known of a prepared photo, and nothing else that somebody wrote there."""
+    if meta["format"] != 1 or meta["kind"] != "landscape" or meta["own"] not in LOOKS:
+        raise ValueError("unknown kind of prepared photo")
+    air = {look: [part(value) for value in meta["air"][look]] for look in LOOKS if look in meta["air"]}
+    if any(len(colour) != 3 for colour in air.values()):
+        raise ValueError("a colour has three parts")
+    return {"format": 1, "kind": "landscape", "own": meta["own"], "air": air,
+            **{name: part(meta[name]) for name in ("sky", "near", "horizon")}}
+
+
+def plain_scene(scene, names):
+    """Which picture is on which monitor. Every picture it names has to be in the message."""
+    views = {}
+    for place, view in scene["monitors"].items():
+        pack = view["pack"]
+        if not re.fullmatch(r"\d{1,5}x\d{1,5}\+-?\d{1,6}\+-?\d{1,6}", place) or view["style"] not in STYLES or \
+                view["picture"] not in names or not view["picture"].startswith("picture-"):
+            raise ValueError("the description of the monitors is wrong")
+        views[place] = {"picture": view["picture"], "style": view["style"], "pack": pack if f"{pack}/meta.json" in names else None}
+    return {"format": 1, "prepared": scene["prepared"] is True, "monitors": views}
+
+
+def message(stream):
+    """The files of a message by name, each of them checked."""
+    listed = json.loads(stream.readline(MOST_TEXT))
+    names = [name for name, _ in listed]
+    for name, size in listed:
+        most = MOST_TEXT if TEXT.fullmatch(name) else MOST_PICTURE if PICTURE.fullmatch(name) else 0
+        if type(size) is not int or not 0 < size <= most:
+            raise ValueError(f"{name!r} is not taken with {size!r} bytes")
+    if len(set(names)) != len(names) or len(names) > MOST_FILES or sum(size for _, size in listed) > MOST_ALTOGETHER or \
+            names != ["clock.json"] and ("made-of.json" not in names or "clock.json" in names):
+        raise ValueError("these files do not belong together")
+    files, pixels, unusable = {}, {}, set()
+    for name, size in listed:
+        data = read(stream, size)
+        try:
+            if PICTURE.fullmatch(name):
+                width, height = measured(data)
+                if not 0 < width * height <= MOST_PIXELS or max(width, height) > LONGEST_SIDE:
+                    raise ValueError(f"{name} has {width} by {height} pixels")
+                pixels[name] = width * height
+            else:
+                document = json.loads(data)
+                if not isinstance(document, dict):
+                    raise ValueError(f"{name} describes nothing")
+                files[name] = json.dumps(plain_looks(document) if "/" in name else document).encode()
+                continue
+        except (ValueError, KeyError, TypeError, RecursionError) as error:
+            if "/" not in name:
+                raise
+            unusable.add(name.split("/")[0])
+            print(f"left out {name}: {error}", file=sys.stderr)
+        files[name] = data
+    unusable |= {name.split("/")[0] for name in files if "/" in name and f"{name.split('/')[0]}/meta.json" not in files}
+    if sum(size for name, size in pixels.items() if name.split("/")[0] not in unusable) > MOST_PIXELS_ALTOGETHER:
+        unusable |= {name.split("/")[0] for name in files if "/" in name}
+        print("left out all looks: too much to unpack", file=sys.stderr)
+    files = {name: data for name, data in files.items() if name.split("/")[0] not in unusable}
+    if sum(pixels[name] for name in files if name in pixels) > MOST_PIXELS_ALTOGETHER:
+        raise ValueError("the pictures are too much to unpack")
+    if "scene.json" in files:
+        files["scene.json"] = json.dumps(plain_scene(json.loads(files["scene.json"]), files)).encode()
+    return files
+
+
+def keep(files):
+    """Put the files in place, the description last, and then remove what it no longer names."""
+    def target(name):
+        return HOME / "scene/packs" / name if "/" in name else \
+            HOME / "scene" / name if name == "scene.json" or name.startswith("picture-") else HOME / name
+
+    complete = files.pop("made-of.json", None)
+    if complete:
+        # Until everything is there, and what was there before is gone, nothing says so.
+        (HOME / "made-of.json").unlink(missing_ok=True)
+        (HOME / "scene/packs").mkdir(parents=True, exist_ok=True)
+        if "scene.json" not in files:
+            (HOME / "scene/scene.json").unlink(missing_ok=True)
+    fresh = Path(tempfile.mkdtemp(prefix=".new-", dir=HOME))
+    try:
+        def put(name, data):
+            (fresh / "file").write_bytes(data)
+            target(name).parent.mkdir(exist_ok=True)
+            (fresh / "file").replace(target(name))
+
+        for name in sorted(files, key=lambda name: name == "scene.json"):
+            put(name, files[name])
+        if complete:
+            wanted = {target(name) for name in files}
+            # Unlike glob(), iterdir() says so when a folder cannot be read.
+            packs = list((HOME / "scene/packs").iterdir())
+            pictures = [path for path in (HOME / "scene").iterdir() if path.name.startswith("picture-")]
+            for old in [HOME / "background.jpg", *pictures, *(file for pack in packs for file in pack.iterdir())]:
+                if old not in wanted:
+                    old.unlink(missing_ok=True)
+            for pack in packs:
+                if not any(path.parent == pack for path in wanted):
+                    pack.rmdir()
+            put("made-of.json", complete)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
+
+
+def chosen(uid):
+    try:
+        # With its name, because the number of a deleted account is given out again.
+        return (HOME / "account").read_text() == f"{pwd.getpwuid(uid).pw_name}:{uid}\n"
+    except (OSError, KeyError):
+        return False
+
+
+def main(connection):
+    _pid, uid, _gid = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    try:
+        # Asked first, so that nobody else can make this read a long message.
+        if not chosen(uid):
+            raise ValueError("another account is chosen for the login screen")
+        with connection.makefile("rb") as stream:
+            files = message(stream)
+        # Nobody else can open this file, and so nobody else can hold the lock.
+        lock = os.open(HOME / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # The choice may have changed in the meantime. Whoever changes it holds the lock too.
+            if not chosen(uid):
+                raise ValueError("another account is chosen for the login screen")
+            keep(files)
+        finally:
+            os.close(lock)
+        answer = "ok"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        answer = " ".join(f"{type(error).__name__}: {error}".split())[:300]
+        print(f"not taken from account {uid}: {answer}", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        connection.sendall(f"{answer}\n".encode())
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    with socket.socket(fileno=os.dup(0)) as session:
+        main(session)

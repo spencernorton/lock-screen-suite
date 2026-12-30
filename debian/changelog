@@ -1,3 +1,12 @@
+gnome-shell-extension-lock-screen-suite (3.1.0) resolute; urgency=medium
+
+  * Add the package lock-screen-suite-login, which gives the login screen the
+    wallpapers, clock and weather of the lock screen.
+  * Look for prepared photos where GNOME's lock screen takes its wallpaper from:
+    the desktop's, in dark style the dark one.
+
+ -- NorviTech <apt@globalentry.systems>  Wed, 30 Dec 2026 17:30:00 +0000
+
 gnome-shell-extension-lock-screen-suite (3.0.0) resolute; urgency=medium
 
   * Add the Crystal and Orbit clock faces. Crystal is the new default; a

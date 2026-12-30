@@ -4,6 +4,16 @@ All notable changes to Lock Screen Suite are documented here.
 
 ## Unreleased
 
+## 3.1.0 — 2026-12-30
+
+The login screen can now look like the lock screen. It is a package of its own, `lock-screen-suite-login`, so nothing changes until you install it.
+
+- Add the login screen for GNOME 50 with GDM: the wallpaper on each monitor in the light and weather of the moment, the same clock and weather line in the same places, and the same password prompt. GDM and GNOME keep doing everything that has to do with signing in.
+- With one account on the computer, the login screen shows no name or picture before you press a key or click. "Show profile picture on lock screen" brings the picture back here too. With several accounts, GNOME's list stays, on glass.
+- Choose whose lock screen it shows with `lock-screen-suite-login-account`. With one account this is done for you.
+- Remove the package to get Ubuntu's login screen back. It changes no file of GDM or GNOME.
+- Fix a prepared photo that showed no weather when the desktop and the old lock screen setting held different wallpapers, or in dark style. GNOME's lock screen shows the desktop's wallpaper, and so does this now.
+
 ## 3.0.0 — 2026-12-29
 
 The lock screen looks different after this update: a glass clock, a new unlock animation and no profile picture under the clock. Each can be changed back in the settings. A digital clock with a time format, weight, colour or letter spacing of your own stays; otherwise choose Digital in the Clock tab.

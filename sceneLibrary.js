@@ -151,12 +151,19 @@ export class PhotoFinder {
         const suite = 'org.gnome.shell.extensions.wallpaper-suite';
         this._suite = Gio.SettingsSchemaSource.get_default().lookup(suite, true)
             ? new Gio.Settings({schema_id: suite}) : null;
-        this._system = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
+        this._system = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+        this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+    }
+
+    // GNOME's lock screen shows the desktop's wallpaper, in dark style the dark one.
+    get _uri() {
+        const dark = this._interface.get_string('color-scheme') === 'prefer-dark';
+        return this._system.get_string(dark ? 'picture-uri-dark' : 'picture-uri');
     }
 
     /** The picture file on a monitor, whatever its shape. With several in one it is the whole picture. */
     fileFor(index) {
-        return this._own(index) ?? Gio.File.new_for_uri(this._system.get_string('picture-uri'));
+        return this._own(index) ?? Gio.File.new_for_uri(this._uri);
     }
 
     pathFor(index, monitor) {
@@ -166,7 +173,7 @@ export class PhotoFinder {
         const own = this._own(index);
         if (own)
             return own.get_path();
-        const uri = this._system.get_string('picture-uri');
+        const uri = this._uri;
         const options = this._system.get_string('picture-options');
         if (options === 'zoom')
             return Gio.File.new_for_uri(uri).get_path();

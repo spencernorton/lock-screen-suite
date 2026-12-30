@@ -1,0 +1,3 @@
+login/*.js login/metadata.json login/stylesheet.css usr/share/gdm/greeter/gnome-shell/extensions/lock-screen-suite-login@spencercnorton.github.io
+login/session/* login/system/* usr/libexec/lock-screen-suite-login
+login/lock-screen-suite-login-account usr/sbin

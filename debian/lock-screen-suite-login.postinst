@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+home=/var/lib/lock-screen-suite-login
+
+if [ "$1" = configure ] && [ "$(stat -c %u:%F "$home" 2> /dev/null)" != 0:directory ]; then
+    rm -rf "$home"
+    install -d -m 755 "$home"
+    # With one person on this computer there is nothing to choose.
+    accounts=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false|sync)$/ {print $1 ":" $3}')
+    if [ "$(echo "$accounts" | wc -w)" = 1 ]; then
+        echo "$accounts" > "$home/account"
+        chmod 644 "$home/account"
+        echo "The login screen follows the lock screen of ${accounts%:*}."
+    else
+        echo "Run 'sudo lock-screen-suite-login-account ACCOUNT' to choose whose lock screen the login screen shows."
+    fi
+fi
+
+#DEBHELPER#
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    # GDM collects its settings when it starts. This also covers signing out before that.
+    /usr/share/gdm/generate-config || true
+    # Somebody who is signed in need not wait for the next time.
+    account=$(lock-screen-suite-login-account || echo nobody)
+    if [ "$account" != nobody ]; then
+        systemctl --user -M "$account@" daemon-reload 2> /dev/null &&
+            systemctl --user -M "$account@" restart lock-screen-suite-login.service 2> /dev/null || true
+    fi
+fi
